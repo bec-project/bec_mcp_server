@@ -17,6 +17,7 @@ from mcp_types import ToolAnnotations
 
 from bec_mcp_server.audit import AuditLog
 from bec_mcp_server.bec.connection import BecUnavailableError
+from bec_mcp_server.docs.search import DocsIndex
 from bec_mcp_server.runtime import Runtime
 from bec_mcp_server.settings import Settings
 
@@ -56,6 +57,8 @@ class ToolContext:
     connection: Connection | None
     #: where every tool call is recorded; None when the operator switched it off
     audit_log: AuditLog | None = None
+    #: the docs search index; None when the mode has no learn tier
+    docs: DocsIndex | None = None
 
     async def bec_call(self, func: Callable[..., Any], /, *args: Any, **kwargs: Any) -> Any:
         """Run blocking BEC work on the BEC pool, bounded by the per-call deadline.
