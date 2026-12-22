@@ -272,20 +272,63 @@ def test_a_device_failure_wrapped_in_a_scan_abort_is_an_error_about_the_device(
     }
 
 
-def test_a_scan_abort_that_starts_the_chain_is_a_requested_stop():
-    user_abort = (
+def _scan_worker_traceback(exception: str) -> str:
+    """What the scan server logs, as an error, for every scan that does not finish."""
+    return (
         "Traceback (most recent call last):\n"
-        '  File "/opt/bec/bec_server/bec_server/scan_server/scan_worker.py", line 53, in run\n'
+        '  File "/opt/bec/bec_server/bec_server/scan_server/scan_worker.py", line 54, in run\n'
         "    worker.process_instructions(queue)\n"
-        '  File "/opt/bec/bec_server/bec_server/scan_server/instruction_handler.py", line 88, '
-        "in check\n"
-        "    raise ScanAbortion\n"
-        "bec_server.scan_server.errors.ScanAbortion"
+        '  File "/opt/bec/bec_server/bec_server/scan_server/direct_scan_worker.py", line 193, '
+        "in check_for_interruption\n"
+        "    raise UserScanInterruption(exit_info=item.exit_info)\n"
+        f"bec_server.scan_server.errors.{exception}\n"
     )
-    out = analyze(records_from([("ERROR", "ScanServer", user_abort)]))
+
+
+@pytest.mark.parametrize(
+    "exception",
+    [
+        "UserScanInterruption",
+        "ScanAbortion",
+        "ScanAbortion: Continuous scan interrupted during motion.",
+    ],
+)
+def test_a_scan_stopped_on_request_is_no_problem(exception):
+    out = analyze(records_from([("ERROR", "ScanServer", _scan_worker_traceback(exception))]))
     (incident,) = out["data"]["incidents"]
     assert (incident["category"], incident["severity"]) == ("scan_aborted", "info")
     assert out["findings"][0].startswith("Info: ")
+
+
+def test_a_scan_that_gives_up_by_itself_is_an_error_with_its_reason():
+    reason = (
+        "Motor SimPositioner(name=samx, enabled=True) is moving too fast. Time per step: 0.001 < "
+        "Exp_time: 5.000. Consider reducing speed 100 or reducing exp_time 5"
+    )
+    text = _scan_worker_traceback(f"ScanAbortion: {reason}")
+
+    out = analyze(records_from([("ERROR", "ScanServer", text)]))
+
+    (incident,) = out["data"]["incidents"]
+    assert (incident["category"], incident["severity"]) == ("scan_gave_up", "error")
+    assert incident["devices"] == ["samx"]
+    assert out["findings"][0].startswith("Error: ")
+    assert reason in out["findings"][0]
+
+
+def test_a_failure_while_a_stopped_scan_cleans_up_is_an_error():
+    text = (
+        _scan_worker_traceback("UserScanInterruption")
+        + "\nDuring handling of the above exception, another exception occurred:\n\n"
+        + _scan_worker_traceback("X").replace(
+            "bec_server.scan_server.errors.X", "RuntimeError: the shutter did not close"
+        )
+    )
+
+    out = analyze(records_from([("ERROR", "ScanServer", text)]))
+
+    (incident,) = out["data"]["incidents"]
+    assert (incident["category"], incident["severity"]) == ("code_error", "error")
 
 
 def test_findings_point_at_the_device_and_carry_cause_and_suggestion():
@@ -438,7 +481,10 @@ def test_a_quiet_log_says_so():
     [
         ("", "LimitError: position=50 not within limits (-5, 5)", "limits"),
         ("bec_server.scan_server.errors.ScanAbortion", "", "scan_aborted"),
+        ("bec_server.scan_server.errors.UserScanInterruption", "", "scan_aborted"),
         ("KeyboardInterrupt", "", "scan_aborted"),
+        ("ScanAbortion", "ScanAbortion: Motor samx has no velocity attribute.", "scan_gave_up"),
+        ("ScanAbortion DeviceInstructionError", "", "device_error"),
         # BEC wraps a device failure in DeviceInstructionError, and that in ScanAbortion
         ("ScanAbortion DeviceInstructionError TimeoutError", "", "timeout"),
         ("ScanAbortion DeviceInstructionError DisconnectedError", "", "epics"),

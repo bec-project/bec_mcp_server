@@ -2,10 +2,10 @@
 
 Each rule recognises one known kind of failure in an incident's exception types and messages.
 They are checked in order and the first match wins, so the specific ones come first: a Redis
-timeout is about Redis, not a device. BEC wraps a device failure during a scan in a
-DeviceInstructionError and that in a ScanAbortion, so a scan abort only counts as one when it is
-the first exception of the chain, and a device failure no specific rule names still points at
-the device. A rule only names the usual suspect; the records decide.
+timeout is about Redis, not a device. The scan server ends every scan that does not finish with a
+ScanAbortion: around a DeviceInstructionError when a device failed, with a message when the scan
+gave up by itself, and alone when the scan was stopped on request. Only the last is no failure.
+A rule only names the usual suspect; the records decide.
 """
 
 from __future__ import annotations
@@ -29,8 +29,6 @@ class Rule:
     target: Target = "range"
     #: match against the exception types only, not the messages
     types_only: bool = False
-    #: match against the first exception of the chain only
-    root_only: bool = False
     #: a finding severity overriding the records' level
     severity: str | None = None
 
@@ -142,11 +140,20 @@ RULES: tuple[Rule, ...] = (
         target="device",
     ),
     _rule(
+        "scan_gave_up",
+        # a continuous scan that is stopped on request says "interrupted during motion"
+        r"\bScanAbortion: (?!Continuous scan interrupted\b)\S",
+        "the scan ended itself, for the reason in its message",
+        "change what the message names, such as a motor's speed or the exposure time, and start "
+        "the scan again",
+    ),
+    _rule(
         "scan_aborted",
-        r"^(?:[\w.]+\.)?(?:ScanAbortion|KeyboardInterrupt)$",
-        "the scan was stopped on request",
-        "nothing to fix unless nobody meant to stop it; check who requested the abort",
-        root_only=True,
+        r"^(?:[\w.]*\b(?:UserScanInterruption|ScanAbortion|KeyboardInterrupt)(?: |$))+$",
+        "the scan was stopped by a user, or because of an alarm",
+        "nothing to fix unless nobody meant to stop it; an alarm is a problem of its own in "
+        "this list",
+        types_only=True,
         severity="info",
     ),
     _rule(
@@ -181,6 +188,8 @@ _DEVICE_PATTERNS = (
     re.compile(r"\bdevice ([A-Za-z_]\w*) (?:failed|is|was|did|not|has)\b"),
     re.compile(r"\"device\": \"([A-Za-z_]\w*)\""),
     re.compile(r"\bdev\.([A-Za-z_]\w*)\b"),
+    # how bec_lib prints a device
+    re.compile(r"\(name=([A-Za-z_]\w*), enabled="),
 )
 _NOT_DEVICES = frozenset({"server", "manager", "config", "the", "a", "an", "name", "names"})
 
@@ -191,15 +200,8 @@ def classify(types: str, text: str) -> Rule:
     ``types`` holds the exception type names of the chain, separated by spaces, the first
     exception first; ``text`` the logged message and the exception messages.
     """
-    root = types.split()[0] if types.strip() else ""
     for rule in RULES:
-        if rule.root_only:
-            haystack = root
-        elif rule.types_only:
-            haystack = types
-        else:
-            haystack = f"{types}\n{text}"
-        if re.search(rule.pattern, haystack):
+        if re.search(rule.pattern, types if rule.types_only else f"{types}\n{text}"):
             return rule
     return UNCLASSIFIED
 
