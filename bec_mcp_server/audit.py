@@ -5,6 +5,7 @@ from __future__ import annotations
 import dataclasses
 import json
 import logging
+import os
 import queue
 import threading
 import time
@@ -94,13 +95,26 @@ class AuditLog:
         if handle is None:
             self.path.parent.mkdir(parents=True, exist_ok=True)
             handle = self.path.open("a", encoding="utf-8")
-        elif handle.tell() + len(line) > self.max_bytes:
-            handle.close()
-            self._rotate()
-            handle = self.path.open("a", encoding="utf-8")
+        if os.fstat(handle.fileno()).st_size + len(line) > self.max_bytes:
+            handle = self._next_file(handle)
         handle.write(line)
         handle.flush()
         return handle
+
+    def _next_file(self, full: Any) -> Any:
+        """Go on with a new file; every stdio session's server may write to this log.
+
+        Only the first of them moves the full file aside. If the others did it again, each would
+        push one more old file out of the backups.
+        """
+        try:
+            if os.path.samestat(os.fstat(full.fileno()), self.path.stat()):
+                self._rotate()
+        except FileNotFoundError:
+            pass  # another server is moving the files at this moment
+        finally:
+            full.close()
+        return self.path.open("a", encoding="utf-8")
 
     def _rotate(self) -> None:
         for index in range(self.backups - 1, 0, -1):

@@ -135,6 +135,57 @@ def test_log_rotates_at_its_size_limit(tmp_path):
     assert path.stat().st_size <= 200
 
 
+def _numbers(path):
+    return [line["n"] for line in _lines(path)]
+
+
+def test_servers_that_share_a_log_rotate_it_once(tmp_path):
+    # every stdio session runs a server of its own, all with the same default log
+    path = tmp_path / "audit.jsonl"
+    logs = [AuditLog(path, max_bytes=100) for _ in range(3)]
+    for number in range(9):
+        log = logs[number % 3]
+        log.record({"n": number, "text": "x" * 10})  # three lines fit into 100 bytes
+        log.flush()
+    for log in logs:
+        log.close()
+
+    assert _numbers(path) == [6, 7, 8]
+    assert _numbers(tmp_path / "audit.jsonl.1") == [3, 4, 5]
+    assert _numbers(tmp_path / "audit.jsonl.2") == [0, 1, 2]
+
+
+def test_the_log_goes_on_when_another_server_moves_the_file_first(tmp_path, monkeypatch):
+    path = tmp_path / "audit.jsonl"
+    log = AuditLog(path, max_bytes=100)
+    rotate = log._rotate  # pylint: disable=protected-access
+
+    def rotate_too_late():
+        path.replace(tmp_path / "moved.jsonl")
+        rotate()
+
+    monkeypatch.setattr(log, "_rotate", rotate_too_late)
+    for number in range(4):
+        log.record({"n": number, "text": "x" * 10})  # three lines fit into 100 bytes
+    log.close()
+
+    assert log.enabled
+    assert _numbers(tmp_path / "moved.jsonl") == [0, 1, 2]
+    assert _numbers(path) == [3]
+
+
+def test_a_full_log_is_rotated_by_the_first_line_of_the_next_server(tmp_path):
+    path = tmp_path / "audit.jsonl"
+    path.write_text('{"n": 0}\n' * 20, encoding="utf-8")
+
+    log = AuditLog(path, max_bytes=100)
+    log.record({"n": 1})
+    log.close()
+
+    assert _numbers(path) == [1]
+    assert _numbers(tmp_path / "audit.jsonl.1") == [0] * 20
+
+
 def test_record_never_blocks_on_the_writer(tmp_path):
     log = AuditLog(tmp_path / "audit.jsonl")
     done = threading.Event()
