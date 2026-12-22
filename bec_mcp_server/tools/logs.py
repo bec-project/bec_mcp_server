@@ -35,6 +35,7 @@ from bec_mcp_server.bec.log_stream import (
     read_log_stream,
 )
 from bec_mcp_server.tools import READ_ONLY_TOOL, BecCall, Finding, tool_result
+from bec_mcp_server.tools.tracebacks import parse_traceback
 
 LogLevelName = Literal["trace", "debug", "info", "success", "warning", "error", "critical"]
 Detail = Literal["short", "full"]
@@ -351,7 +352,9 @@ class _AlarmGroup:
         when = f", last {_age(now - self.last)} ago" if self.last is not None else ""
         if self.retained_by_client and self.last is None:
             when = ", still unhandled (time unknown)"
-        quote = _clip(condense(self.message, "short"), FINDING_QUOTE_CHARS)
+        traceback = parse_traceback(self.message)
+        told = traceback.in_one_line() if traceback is not None else None
+        quote = _clip(told or condense(self.message, "short"), FINDING_QUOTE_CHARS)
         severity = _FINDING_SEVERITY.get(self.severity, "warning")
         code = f"alarm.{self.severity.lower()}"
         message = f"{self.severity} alarm{where}, {times}{when}: {quote}"

@@ -191,6 +191,12 @@ class Traceback:
         told = [e for e in self.chain if e.message] or [e for e in self.chain if e.type != "?"]
         return told[-1].text() if told else None
 
+    def in_one_line(self) -> str | None:
+        """What was logged before the traceback, and its reason; None without a reason."""
+        reason = self.reason()
+        logged = self.prefix.split("\n", 1)[0]
+        return f"{logged} {reason}".strip() if reason else None
+
     @property
     def frames(self) -> list[Frame]:
         """Every frame, first exception first, outermost call first within each."""

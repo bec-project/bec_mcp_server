@@ -113,9 +113,8 @@ def _quote(text: str) -> str:
     failed, after what was logged before it.
     """
     traceback = parse_traceback(text or "")
-    if traceback is not None and (reason := traceback.reason()):
-        logged = traceback.prefix.split("\n", 1)[0]
-        text = f"{logged} {reason}"
+    if traceback is not None:
+        text = traceback.in_one_line() or text
     lines = [line.strip() for line in _ANSI_RE.sub("", text or "").splitlines() if line.strip()]
     if len(lines) > 1 and lines[0].startswith("Traceback"):
         lines = lines[-1:]

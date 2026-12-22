@@ -346,6 +346,27 @@ def test_a_dump_after_the_message_does_not_leave_its_closing_bracket():
     assert out["findings"][0].endswith(f'{short}. Next: bec_device_diagnose(device="samx").')
 
 
+def test_an_alarm_is_quoted_by_the_exception_that_says_what_failed():
+    failed = (
+        "Traceback (most recent call last):\n"
+        '  File "bec_server/scan_server/scans/scan_components.py", line 236, in check_limits\n'
+        "    raise LimitError(\n"
+        "bec_server.scan_server.errors.LimitError: Target position -100.0 for motor "
+        "SimPositioner(name=samx, enabled=True) is out of limits (-5, 5)\n"
+    )
+    read = f"Failed to run read on device eiger.\n{failed}"
+    stream = [log(raised_line(Alarms.MAJOR, text), level="ERROR") for text in (failed, read)]
+
+    findings = digest(stream)["findings"]
+
+    reason = (
+        "LimitError: Target position -100.0 for motor SimPositioner(name=samx, enabled=True) is "
+        "out of limits (-5, 5)."
+    )
+    assert findings[1].endswith(f"ago: {reason}")
+    assert findings[0].endswith(f"ago: Failed to run read on device eiger. {reason}")
+
+
 def test_message_shape_masks_ids_and_numbers_only():
     shape = message_shape("scan 12 id 3fa85f64-5717-4562-b3fc-2c963f66afa6 at 0xdeadbeef on roi2")
     assert shape == "scan # id <id> at 0x# on roi2"
