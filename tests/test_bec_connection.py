@@ -467,22 +467,13 @@ def test_acl_file_from_env_and_explicit_credentials_win(tmp_path):
         BecConnectionConfig.from_env({"BEC_MCP_ACL_FILE": str(acl), "BEC_REDIS_USERNAME": "x"})
 
 
-def test_cli_overrides(tmp_path):
-    acl = tmp_path / "acl.env"
-    acl.write_text("REDIS_USER=mcp_ro\nREDIS_PASSWORD=pw\n", encoding="utf-8")
+def test_cli_overrides():
     config = BecConnectionConfig().with_overrides(
-        redis="bec-host:6391",
-        service_config_path="/etc/bec/client.yaml",
-        acl_file=str(acl),
-        client_max_age_s=0,
+        redis="bec-host:6391", service_config_path="/etc/bec/client.yaml", client_max_age_s=0
     )
     assert (config.host, config.port) == ("bec-host", 6391)
-    assert (config.username, config.password) == ("mcp_ro", "pw")
     assert config.service_config_path == "/etc/bec/client.yaml"
     assert config.client_max_age_s == 0
-
-    explicit = BecConnectionConfig(username="u", password="p").with_overrides(acl_file=str(acl))
-    assert (explicit.username, explicit.password) == ("u", "p")
     assert BecConnectionConfig().with_overrides() == BecConnectionConfig()
 
 

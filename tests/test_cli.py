@@ -311,6 +311,20 @@ def test_connection_environment_and_flag_precedence(monkeypatch, tmp_path):
     assert (config.host, config.port, config.username) == ("flag-host", 6401, "from_flag")
 
 
+def test_explicit_credentials_win_over_the_acl_file_flag(monkeypatch, tmp_path):
+    acl = tmp_path / "mcp_ro.env"
+    acl.write_text("REDIS_USER=mcp_ro\nREDIS_PASSWORD=pw\n", encoding="utf-8")
+    monkeypatch.setenv("BEC_REDIS_USERNAME", "someone")
+
+    # a username alone would log in without a password while the file is silently ignored
+    with pytest.raises(SystemExit, match="must be set together .* --acl-file"):
+        _connection(["--acl-file", str(acl)])
+
+    monkeypatch.setenv("BEC_REDIS_PASSWORD", "secret")
+    config = _connection(["--acl-file", str(acl)]).config
+    assert (config.username, config.password) == ("someone", "secret")
+
+
 def test_main_hands_the_connection_to_the_app(monkeypatch):
     received = {}
 

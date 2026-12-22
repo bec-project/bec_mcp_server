@@ -86,9 +86,9 @@ class BecConnectionConfig:
                 # half-set credentials next to an ACL file are ambiguous; authenticating with a
                 # username and no password would fail with no hint that the file was ignored
                 raise SystemExit(
-                    "BEC_REDIS_USERNAME and BEC_REDIS_PASSWORD must be set together when "
-                    "BEC_MCP_ACL_FILE is also configured: set both to override the file, "
-                    "or neither to use it"
+                    "BEC_REDIS_USERNAME and BEC_REDIS_PASSWORD must be set together when an ACL "
+                    "file is given (BEC_MCP_ACL_FILE or --acl-file): set both to override the "
+                    "file, or neither to use it"
                 )
         return cls(
             host=env.get("BEC_REDIS_HOST") or None,
@@ -110,21 +110,14 @@ class BecConnectionConfig:
         *,
         redis: str | None = None,
         service_config_path: str | None = None,
-        acl_file: str | None = None,
         client_max_age_s: float | None = None,
     ) -> BecConnectionConfig:
-        """Apply command-line overrides (``--redis``, ``--config``, ``--acl-file``, ...).
-
-        As with BEC_MCP_ACL_FILE, explicit BEC_REDIS_USERNAME/BEC_REDIS_PASSWORD win over
-        ``acl_file``.
-        """
+        """Apply command-line overrides (``--redis``, ``--config``, ...)."""
         changes: dict[str, Any] = {}
         if redis:
             changes["host"], changes["port"] = parse_redis_address(redis)
         if service_config_path:
             changes["service_config_path"] = service_config_path
-        if acl_file and self.username is None and self.password is None:
-            changes["username"], changes["password"] = read_acl_env_file(acl_file)
         if client_max_age_s is not None:
             if client_max_age_s < 0:
                 raise SystemExit("the client max age must be 0 (no restarts) or positive")

@@ -226,13 +226,10 @@ def connection_from_args(args: argparse.Namespace, settings: Settings) -> BecCon
         return None
     environ = dict(os.environ)
     if args.acl_file:
-        # --acl-file replaces BEC_MCP_ACL_FILE, like every other flag replaces its variable
-        environ.pop("BEC_MCP_ACL_FILE", None)
+        # from_env() decides between the file and explicit credentials
+        environ["BEC_MCP_ACL_FILE"] = args.acl_file
     config = BecConnectionConfig.from_env(environ).with_overrides(
-        redis=args.redis,
-        service_config_path=args.config,
-        acl_file=args.acl_file,
-        client_max_age_s=args.client_max_age,
+        redis=args.redis, service_config_path=args.config, client_max_age_s=args.client_max_age
     )
     return BecConnection(config)
 
