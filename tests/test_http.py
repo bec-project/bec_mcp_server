@@ -2,30 +2,12 @@
 
 from __future__ import annotations
 
-import http.client
-import json
-import threading
-
 import anyio
 import pytest
-import uvicorn
+from live_server import TOKEN, LiveServer
 
-from bec_mcp_server.app import build_app
 from bec_mcp_server.settings import Settings, parse_host_list, parse_origin_list, resolve_token
-from bec_mcp_server.transport import BearerTokenMiddleware, http_app, require_auth
-
-TOKEN = "s3cret-token"
-
-INITIALIZE = {
-    "jsonrpc": "2.0",
-    "id": 1,
-    "method": "initialize",
-    "params": {
-        "protocolVersion": "2025-06-18",
-        "capabilities": {},
-        "clientInfo": {"name": "curl", "version": "0"},
-    },
-}
+from bec_mcp_server.transport import BearerTokenMiddleware, require_auth
 
 
 async def _ok_app(scope, receive, send):
@@ -182,54 +164,6 @@ def test_malformed_allowed_origins_are_refused(entry):
         parse_origin_list(entry, option="--allowed-origins")
 
 
-class _LiveServer:
-    """The real HTTP app (SDK transport security behind the bearer check) on a free port."""
-
-    def __init__(self, settings: Settings) -> None:
-        app = build_app(settings)
-        config = uvicorn.Config(
-            http_app(app.server, settings), host="127.0.0.1", port=0, log_level="warning"
-        )
-        self.server = uvicorn.Server(config)
-        self.thread = threading.Thread(target=self.server.run, daemon=True)
-
-    def __enter__(self):
-        self.thread.start()
-        for _ in range(500):
-            if self.server.started:
-                break
-            threading.Event().wait(0.01)
-        assert self.server.started
-        self.port = self.server.servers[0].sockets[0].getsockname()[1]
-        return self
-
-    def __exit__(self, *exc):
-        self.server.should_exit = True
-        self.thread.join(5)
-
-    def post(self, *, host: str, token: str | None = TOKEN, origin: str | None = None):
-        connection = http.client.HTTPConnection("127.0.0.1", self.port, timeout=5)
-        connection.putrequest("POST", "/mcp", skip_host=True, skip_accept_encoding=True)
-        headers = {
-            "Host": host,
-            "Content-Type": "application/json",
-            "Accept": "application/json, text/event-stream",
-        }
-        if token is not None:
-            headers["Authorization"] = f"Bearer {token}"
-        if origin is not None:
-            headers["Origin"] = origin
-        body = json.dumps(INITIALIZE).encode()
-        headers["Content-Length"] = str(len(body))
-        for key, value in headers.items():
-            connection.putheader(key, value)
-        connection.endheaders(body)
-        response = connection.getresponse()
-        status, text = response.status, response.read().decode()
-        connection.close()
-        return status, text
-
-
 @pytest.fixture
 def listed_host_server():
     settings = Settings(
@@ -237,7 +171,7 @@ def listed_host_server():
         token=TOKEN,
         allowed_hosts=parse_host_list("localhost4.localdomain4:*", option="--allowed-hosts"),
     )
-    with _LiveServer(settings) as server:
+    with LiveServer(settings) as server:
         yield server
 
 
@@ -280,7 +214,7 @@ def test_foreign_origin_gets_403_even_with_the_token(listed_host_server):
 def test_without_allowed_hosts_the_proxy_name_gets_421():
     # what sandbox-runtime's proxy gets without it: the request arrives, its Host is refused
     settings = Settings(transport="streamable-http", token=TOKEN)
-    with _LiveServer(settings) as server:
+    with LiveServer(settings) as server:
         status, _ = server.post(host=f"localhost4.localdomain4:{server.port}")
 
     assert status == 421
