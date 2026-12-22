@@ -102,6 +102,8 @@ the outcome of every call, including calls to unknown tools or with invalid argu
 | `mcp_status` | Whether the server is up: version, transport, mode, uptime, BEC connection state and client age, and recent failed calls |
 | `bec_ping` | Whether BEC's Redis answers, the round trip in ms, and how many services and clients publish a status |
 | `bec_status` | Whether BEC is healthy: each core service's status, version, host, CPU and memory, plus other services and clients |
+| `bec_diagnose` | What is wrong with the beamline: the findings of the other tools across services, devices, queue, beamline states, recent scans and logs, most severe first, each with the tool to call next |
+| `bec_device_diagnose` | What is wrong with one device, such as disabled, failed to initialize, moving, outside its limits, with an old readback, or named in recent errors and alarms; without a name, the same for all devices |
 | `bec_devices` | The devices (motors, signals, detectors) with type, class, enabled flag and tags, filtered by name prefix, tag, type or readout priority |
 | `bec_device_info` | One device's class, readout priority, signals with kind, units and access, and the methods a user may call |
 | `bec_device_read` | One device's last published values with their age, limits and units; never polls the hardware |
