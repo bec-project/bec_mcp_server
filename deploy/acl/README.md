@@ -7,10 +7,11 @@ diagnose mode that account is `mcp_ro`. It belongs to the server; the agent neve
 ## What the account may do
 
 A read-only account is not enough: the server's `BECClient` registers as a BEC service, so it
-publishes its own status and metrics and appends its log records to BEC's log stream. The grant
-therefore uses Redis 7 read and write key selectors (`%R~`, `%W~`). Everything is readable under
-BEC's `info/`, `public/` and `user/` prefixes; the only writable keys are the client's own
-service status and metrics (`user/services/*`) and the log stream (`user/log`).
+publishes its own status and metrics, confirms every change of the device config like each BEC
+client does, and appends its log records to BEC's log stream. The grant therefore uses Redis 7 read
+and write key selectors (`%R~`, `%W~`). Everything is readable under BEC's `info/`, `public/` and
+`user/` prefixes; the only writable keys are those of the services' status, metrics and
+confirmations (`user/services/*`) and the log stream (`user/log`).
 
 Publishing is limited to the client's own status channels (`user/services/*`). This matters:
 BEC 4 takes scan requests as a PUBLISH on `personal/<user>/queue/queue_request`, and queue aborts
@@ -30,7 +31,7 @@ On the deployment's Redis, as an admin account:
 redis-cli ACL SETUSER mcp_ro on '>CHANGE-ME' \
     '%R~info/*' '%R~public/*' '%R~user/*' '%W~user/services/*' '%W~user/log' \
     '&*' +@read +@connection +@pubsub -publish -spublish \
-    +keys +set +expire +xadd +multi +exec '+acl|whoami' \
+    +keys +set +expire +lpush +xadd +multi +exec '+acl|whoami' \
     '(+publish &user/services/*)'
 ```
 
