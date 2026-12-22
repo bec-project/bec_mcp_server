@@ -192,15 +192,20 @@ def resolve_token(token_file: str | None) -> str | None:
     """
     token_file = token_file or os.environ.get("BEC_MCP_TOKEN_FILE")
     if token_file:
+        source = f"token file {token_file!r}"
         try:
-            token = Path(token_file).expanduser().read_text(encoding="utf-8").strip()
+            # a byte that is not UTF-8 becomes a character the ASCII check refuses
+            token = Path(token_file).expanduser().read_text(encoding="utf-8", errors="replace")
         except OSError as exc:
-            raise SystemExit(f"could not read token file {token_file!r}: {exc}") from None
-        if not token:
-            raise SystemExit(f"token file {token_file!r} is empty")
+            raise SystemExit(f"could not read {source}: {exc}") from None
     else:
-        token = os.environ.get("BEC_MCP_TOKEN") or None
-    if token is not None and not token.isascii():
+        source, token = "BEC_MCP_TOKEN", os.environ.get("BEC_MCP_TOKEN") or None
+        if token is None:
+            return None
+    token = token.strip()
+    if not token:
+        raise SystemExit(f"{source} is empty")
+    if not token.isascii():
         # the bearer check compares raw header bytes, which HTTP carries as latin-1
         raise SystemExit("the bearer token must be ASCII")
     return token

@@ -105,12 +105,29 @@ def test_token_file_wins_over_environment(tmp_path, monkeypatch):
     assert resolve_token(None) is None
 
 
+def test_token_from_the_environment_is_stripped_like_the_file(monkeypatch):
+    # an unstripped token can never match, because the check strips what the client sent
+    monkeypatch.setenv("BEC_MCP_TOKEN", " env-secret\r\n")
+    assert resolve_token(None) == "env-secret"
+
+    # an empty token would let "Authorization: Bearer" in
+    monkeypatch.setenv("BEC_MCP_TOKEN", " ")
+    with pytest.raises(SystemExit, match="BEC_MCP_TOKEN is empty"):
+        resolve_token(None)
+
+
 @pytest.mark.parametrize(
-    ("content", "message"), [("\n", "is empty"), ("t\xf6ken", "must be ASCII")]
+    ("content", "message"),
+    [
+        (b"\n", "is empty"),
+        ("t\xf6ken".encode(), "must be ASCII"),
+        # `openssl rand 32` instead of `openssl rand -hex 32`
+        (b"\xff\x00\x9c", "must be ASCII"),
+    ],
 )
 def test_unusable_token_files_are_refused(tmp_path, content, message):
     token_file = tmp_path / "token"
-    token_file.write_text(content, encoding="utf-8")
+    token_file.write_bytes(content)
     with pytest.raises(SystemExit, match=message):
         resolve_token(str(token_file))
 
