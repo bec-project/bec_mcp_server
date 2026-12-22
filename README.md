@@ -31,7 +31,8 @@ claude mcp add bec -- "$(command -v bec-mcp-server)"   # register it with Claude
 For an agent that connects over HTTP, serve streamable HTTP with a bearer token:
 
 ```bash
-openssl rand -hex 32 > ~/.config/bec-mcp/token && chmod 600 ~/.config/bec-mcp/token
+mkdir -p ~/.config/bec-mcp
+( umask 077; openssl rand -hex 32 > ~/.config/bec-mcp/token )
 bec-mcp-server --transport streamable-http --token-file ~/.config/bec-mcp/token \
   --allowed-hosts localhost4.localdomain4
 ```
