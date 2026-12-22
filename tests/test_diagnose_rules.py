@@ -15,6 +15,7 @@ from bec_mcp_server.tools.diagnose_state import (
     DeviceState,
     InitProgress,
     LogRecord,
+    MoveState,
     QueueState,
     ServiceState,
     Snapshot,
@@ -127,6 +128,9 @@ RULE_CASES = {
     "device.moving_without_scan": lambda: device_codes(snapshot(motor(moving=True))),
     "device.moving": lambda: device_codes(
         snapshot(motor(moving=True), queues=[QueueState("primary", "RUNNING", running=True)])
+    ),
+    "device.move_failed": lambda: device_codes(
+        snapshot(moves={"samx": MoveState(done=True, failure="LimitError: 100 is too far")})
     ),
     "device.alarms": lambda: device_codes(
         snapshot(alarms=[AlarmRecord("MAJOR", "limit hit", "LimitError", ("samx",), NOW - 10)])
@@ -372,6 +376,44 @@ def test_moving_while_scans_are_pending_is_only_a_note():
     snap = snapshot(motor(moving=True), queues=[QueueState("primary", "RUNNING", pending=2)])
 
     assert device_codes(snap) == ["device.moving"]
+
+
+def test_a_plain_move_under_way_is_no_problem():
+    # mv does not wait for its motors, so the queue is idle while they move
+    snap = snapshot(motor(moving=True), moves={"samx": MoveState(done=False)})
+
+    (finding,) = diag.device_findings(snap, "samx")
+
+    assert (finding.severity, finding.code) == ("info", "device.moving")
+    assert finding.message == "samx is moving to the target of the last mv."
+    assert beamline_codes(snap) == []
+
+
+def test_moving_after_the_last_move_ended_is_a_problem():
+    snap = snapshot(motor(moving=True), moves={"samx": MoveState(done=True)})
+
+    assert device_codes(snap) == ["device.moving_without_scan"]
+    assert beamline_codes(snap) == ["devices.moving_without_scan"]
+
+
+def test_failed_move_quotes_the_reason():
+    failure = "LimitError: position=100 not within limits (-50, 50)"
+    snap = snapshot(moves={"samx": MoveState(done=True, failure=failure)})
+
+    (finding,) = diag.device_findings(snap, "samx")
+
+    assert finding.severity == "warning"
+    assert finding.message == f'The last move of samx failed: "{failure}".'
+    assert finding.next_tool == diag.TOOL_DEVICE_READ
+
+
+def test_a_motor_stopped_on_the_way_is_a_note():
+    move = MoveState(done=True, failure="DeviceStopError: samx was stopped", stopped=True)
+
+    (finding,) = diag.device_findings(snapshot(moves={"samx": move}), "samx")
+
+    assert finding.severity == "info"
+    assert finding.message == "samx was stopped before it reached the target of its last move."
 
 
 def test_alarm_naming_the_device_in_its_text():

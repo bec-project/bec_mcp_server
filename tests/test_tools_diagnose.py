@@ -108,7 +108,9 @@ class FakeBEC:
         self.alarm_handler = None
         self.queue_entries: list[Any] = []
         self.queue = SimpleNamespace(
-            queue_storage=SimpleNamespace(current_scan_queue={}, _update_queue=self._update_queue)
+            queue_storage=SimpleNamespace(
+                current_scan_queue={}, queue_history=[], _update_queue=self._update_queue
+            )
         )
         for name in ("samx", "samy"):
             self.motor(name, 1.0)
@@ -162,6 +164,37 @@ class FakeBEC:
                 log_type=level.lower(), log_msg={"record": record, "service_name": service}
             )
         )
+
+    def finished_request(
+        self, scan_type: str, *motors: str, status="COMPLETED", **errors: str | None
+    ) -> None:
+        """A request the queue is done with, and how the moves in ``errors`` ended (None: well)."""
+        storage = self.queue.queue_storage
+        request_id = f"rid-{len(storage.queue_history)}"
+        block = SimpleNamespace(
+            msg=SimpleNamespace(
+                scan_type=scan_type, parameter={"args": {name: [5.0] for name in motors}}
+            ),
+            RID=request_id,
+            is_scan=scan_type not in ("mv", "umv"),
+        )
+        entry = SimpleNamespace(status=status, info=SimpleNamespace(request_blocks=[block]))
+        storage.queue_history.insert(0, entry)
+        self.connector.streams[MessageEndpoints.device_req_status(request_id).endpoint] = [
+            messages.DeviceReqStatusMessage(
+                device=name,
+                success=error is None,
+                request_id=request_id,
+                metadata={
+                    "error_info": error
+                    and {
+                        "exception_type": error.split(":")[0],
+                        "compact_error_message": f"An error occurred during 'set'.\n\n{error}",
+                    }
+                },
+            )
+            for name, error in errors.items()
+        ]
 
     def history(self, *exit_statuses: tuple[str, str | None]) -> None:
         self.connector.streams[MessageEndpoints.scan_history().endpoint] = [
@@ -394,6 +427,39 @@ def test_moving_motor_while_the_queue_is_idle(bec):
 
     assert codes(diagnose(bec)) == ["devices.moving_without_scan"]
     assert codes(device_diagnose(bec)) == ["device.moving_without_scan"]
+
+
+def test_moving_motor_after_a_plain_move(bec):
+    bec.moving("samx", True)
+    bec.finished_request("mv", "samx")
+
+    assert codes(diagnose(bec)) == []
+    assert codes(device_diagnose(bec)) == ["device.moving"]
+
+
+def test_a_refused_move_is_found_on_the_device(bec):
+    refused = "LimitError: position=100 not within limits (-10, 10)"
+    bec.finished_request("mv", "samx", "samy", samx=refused, samy=None)
+
+    assert codes(device_diagnose(bec, "samx")) == ["device.move_failed"]
+    assert refused in device_diagnose(bec, "samx")["findings"][0]
+    assert codes(device_diagnose(bec, "samy")) == []
+
+
+def test_only_the_newest_request_of_a_motor_counts(bec):
+    bec.finished_request("mv", "samx", samx="TimeoutError: no answer")
+    bec.finished_request("mv", "samy", samy="DeviceStopError: samy was stopped")
+    bec.finished_request("line_scan", "samx")
+
+    assert codes(device_diagnose(bec, "samx")) == []
+    samy = device_diagnose(bec, "samy")
+    assert (samy["ok"], codes(samy)) == (True, ["device.move_failed"])
+
+
+def test_a_failed_move_that_bec_waited_for_is_left_to_its_alarm(bec):
+    bec.finished_request("umv", "samx", status="STOPPED", samx="TimeoutError: no answer")
+
+    assert codes(device_diagnose(bec)) == []
 
 
 def test_moving_motor_during_a_scan(bec):

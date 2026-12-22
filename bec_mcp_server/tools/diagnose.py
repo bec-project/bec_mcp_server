@@ -210,6 +210,36 @@ def queues_from(client: Any) -> list[state.QueueState]:
     return queues
 
 
+def moves_from(client: Any) -> dict[str, state.MoveState]:
+    """How each motor's last plain move went, from the queue history.
+
+    A motor whose newest request is a scan or another move BEC waits for is left out: when that
+    fails, the request ends with an alarm.
+    """
+    moves: dict[str, state.MoveState | None] = {}
+    for entry in client.queue.queue_storage.queue_history or []:  # newest first
+        for block in reversed(entry.info.request_blocks[-queue_states.MAX_REQUESTS_CHECKED :]):
+            args = (block.msg.parameter or {}).get("args")
+            motors = set(args) if isinstance(args, dict) else set()
+            results = {}
+            if not block.is_scan:
+                results = {r.device: r for r in queue_states.read_move_results(client, block.RID)}
+            for name in (motors | results.keys()) - moves.keys():
+                moves[name] = None
+                if entry.status == "COMPLETED" and name in results:
+                    moves[name] = _ended_move(results[name])
+                elif entry.status == "COMPLETED" and block.msg.scan_type == "mv":
+                    moves[name] = state.MoveState(done=False)
+    return {name: move for name, move in moves.items() if move is not None}
+
+
+def _ended_move(result: Any) -> state.MoveState:
+    if result.success:
+        return state.MoveState(done=True)
+    reason = queue_states.failure_reason(result)
+    return state.MoveState(True, reason, stopped=reason.startswith(queue_states.DEVICE_STOPPED))
+
+
 def logs_and_alarms_from(
     messages: list[Any],
 ) -> tuple[list[state.LogRecord], list[state.AlarmRecord]]:
@@ -318,6 +348,8 @@ def collect(
         or []
     )
     snapshot.queues = _gather(snapshot, "the scan queue", lambda: queues_from(client))
+    if snapshot.queues is not None:
+        snapshot.moves = _gather(snapshot, "the last moves", lambda: moves_from(client)) or {}
     if log_messages is None:
         log_messages = _gather(snapshot, "the log stream", lambda: logs.read_log_stream(client))
     if log_messages is not None:

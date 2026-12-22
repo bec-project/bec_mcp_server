@@ -59,6 +59,18 @@ class ConfigReset:
 
 
 @dataclass(frozen=True)
+class MoveState:
+    """How a motor's last plain move went; ``stopped`` means that somebody stopped the motor.
+
+    A plain ``mv`` does not wait for its motors, so BEC itself does not report how it ended.
+    """
+
+    done: bool
+    failure: str | None = None
+    stopped: bool = False
+
+
+@dataclass(frozen=True)
 class QueueState:
     """One scan queue: its status and whether it runs or holds a request."""
 
@@ -107,6 +119,7 @@ class Snapshot:
     init_progress: InitProgress | None = None
     config_resets: list[ConfigReset] = field(default_factory=list)
     queues: list[QueueState] | None = None
+    moves: dict[str, MoveState] = field(default_factory=dict)
     logs: list[LogRecord] | None = None
     alarms: list[AlarmRecord] | None = None
     unavailable: dict[str, str] = field(default_factory=dict)

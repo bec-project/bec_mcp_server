@@ -384,8 +384,34 @@ def _live_device_findings(snapshot: Snapshot, device: DeviceState) -> list[Findi
             )
         )
 
+    move = snapshot.moves.get(name)
+    if move is not None and move.failure:
+        findings.append(
+            Finding(
+                "info" if move.stopped else "warning",
+                "device.move_failed",
+                f"{name} was stopped before it reached the target of its last move."
+                if move.stopped
+                else f"The last move of {name} failed: {_quote(move.failure)}.",
+                name,
+                TOOL_DEVICE_READ,
+                {"device": name},
+            )
+        )
+
     if device.moving:
-        if queue_idle(snapshot.queues):
+        if move is not None and not move.done:
+            findings.append(
+                Finding(
+                    "info",
+                    "device.moving",
+                    f"{name} is moving to the target of the last mv.",
+                    name,
+                    TOOL_DEVICE_READ,
+                    {"device": name},
+                )
+            )
+        elif queue_idle(snapshot.queues):
             findings.append(
                 Finding(
                     "warning",
@@ -560,7 +586,9 @@ def device_overview_findings(snapshot: Snapshot) -> list[Finding]:
         )
 
     if queue_idle(snapshot.queues):
-        moving = [d.name for d in enabled if d.moving]
+        # an mv leaves the queue idle while its motors move
+        started = {name for name, move in snapshot.moves.items() if not move.done}
+        moving = [d.name for d in enabled if d.moving and d.name not in started]
         if moving:
             findings.append(
                 Finding(
