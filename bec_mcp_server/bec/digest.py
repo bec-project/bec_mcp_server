@@ -1,7 +1,8 @@
 """Turn bec_lib objects into small, JSON-safe digests for MCP clients.
 
 The agent only ever sees what a tool returns, so every value goes through these helpers: large
-sequences and arrays are summarized, non-finite floats become strings, and timestamps get an age.
+texts, containers and arrays are summarized, non-finite floats become strings, and timestamps get
+an age.
 """
 
 from __future__ import annotations
@@ -16,13 +17,24 @@ from typing import Any
 #: sequences longer than this are summarized instead of inlined (token economy for LLM clients)
 MAX_INLINE_SEQUENCE = 16
 
+#: mappings with more entries than this are cut
+MAX_INLINE_ENTRIES = 50
 
-def jsonable(value: Any) -> Any:  # pylint: disable=too-many-return-statements
+#: texts longer than this are cut; device values and docs are written by other people
+MAX_TEXT_CHARS = 500
+
+
+def jsonable(value: Any) -> Any:  # pylint: disable=too-many-return-statements,too-many-branches
     """Convert a bec_lib value (pydantic models, enums, numpy, containers) to plain JSON data."""
-    if value is None or isinstance(value, (bool, str)):
+    if value is None or isinstance(value, bool):
         return value
+    if isinstance(value, str):
+        if len(value) <= MAX_TEXT_CHARS:
+            return value
+        return f"{value[:MAX_TEXT_CHARS]}… ({len(value)} chars)"
     if hasattr(value, "model_dump"):
-        return value.model_dump(mode="json")
+        # not mode="json": pydantic cannot serialize the numpy arrays some BEC messages hold
+        return jsonable(value.model_dump())
     if isinstance(value, enum.Enum):
         return value.value
     if isinstance(value, numbers.Integral):
@@ -32,9 +44,16 @@ def jsonable(value: Any) -> Any:  # pylint: disable=too-many-return-statements
         result = float(value)
         return result if math.isfinite(result) else str(result)
     if isinstance(value, dict):
-        return {str(key): jsonable(val) for key, val in value.items()}
+        entries = list(value.items())
+        digest = {str(key): jsonable(val) for key, val in entries[:MAX_INLINE_ENTRIES]}
+        if len(entries) > MAX_INLINE_ENTRIES:
+            return {
+                "summary": f"mapping of {len(entries)} entries, first {MAX_INLINE_ENTRIES} shown",
+                "items": digest,
+            }
+        return digest
     if isinstance(value, (set, frozenset)):
-        return sorted(str(item) for item in value)
+        return jsonable(sorted(str(item) for item in value))
     if isinstance(value, (list, tuple)):
         items = list(value)
         if len(items) > MAX_INLINE_SEQUENCE:
@@ -50,8 +69,8 @@ def jsonable(value: Any) -> Any:  # pylint: disable=too-many-return-statements
                 return jsonable(value.tolist())
             return {"shape": list(value.shape), "dtype": str(value.dtype), **array_stats(value)}
         except (TypeError, ValueError):
-            return str(value)
-    return str(value)
+            pass  # texts and objects have no statistics
+    return jsonable(str(value))
 
 
 def array_stats(value: Any) -> dict[str, Any]:

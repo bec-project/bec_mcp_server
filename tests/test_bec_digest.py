@@ -1,7 +1,8 @@
 import json
 
 import numpy as np
-from bec_lib.messages import BECStatus
+import pytest
+from bec_lib.messages import BECStatus, DevicePreviewMessage
 
 from bec_mcp_server.bec.digest import (
     age_s,
@@ -36,6 +37,35 @@ def test_jsonable_handles_sets_and_long_sequences():
     out = jsonable(list(range(100)))
     assert out["items"] == list(range(16))
     assert "100 items" in out["summary"]
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        "x" * 100_000,
+        b"x" * 100_000,
+        {"xml": "x" * 100_000},
+        ["x" * 100_000] * 4,
+        {f"key{number}": number for number in range(5000)},
+        {f"item{number}" for number in range(5000)},
+    ],
+    ids=["text", "bytes", "text in a dict", "texts in a list", "dict", "set"],
+)
+def test_jsonable_keeps_any_value_small(value):
+    text = json.dumps(jsonable(value))
+
+    assert len(text) < 2500
+    assert "100000" in text or "100003" in text or "5000" in text  # says how much there is
+
+
+def test_jsonable_digests_a_bec_message_that_holds_an_array():
+    message = DevicePreviewMessage(data=np.ones((500, 400)), device="eiger", signal="preview")
+
+    digest = jsonable(message)
+
+    assert digest["device"] == "eiger"
+    assert digest["data"]["shape"] == [500, 400]
+    json.dumps(digest)
 
 
 def test_iso_time_and_age():
