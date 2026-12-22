@@ -511,15 +511,14 @@ def _interlock_findings(
     return findings
 
 
-def _states_summary(
-    states: list[dict[str, Any]], total: int, interlock: dict[str, Any] | None
-) -> str:
+def _states_summary(states: list[dict[str, Any]], interlock: dict[str, Any] | None) -> str:
     if states:
         counts: dict[str, int] = {}
         for state in states:
             counts[state["status"]] = counts.get(state["status"], 0) + 1
         ordered = sorted(counts, key=lambda s: _STATUS_ORDER.index(s) if s in _STATUS_ORDER else 0)
-        summary = f"{total} beamline state(s): {', '.join(f'{counts[s]} {s}' for s in ordered)}."
+        listed = ", ".join(f"{counts[status]} {status}" for status in ordered)
+        summary = f"{len(states)} beamline state(s): {listed}."
     else:
         summary = "No beamline states are configured."
     if interlock is None:
@@ -561,20 +560,22 @@ def beamline_states_digest(client: BECClient) -> dict[str, Any]:
     configs = read_available_states(client) or []
     now = time.time()
 
-    states = [_state_entry(client, manager, config, now) for config in configs[:MAX_STATES]]
+    states = [_state_entry(client, manager, config, now) for config in configs]
     interlock = _interlock(client, {state["name"]: state["status"] for state in states})
+    # a long list is cut at its end, so the states that need attention go first
+    listed = sorted(states, key=lambda state: state["status"] == "valid")[:MAX_STATES]
 
     findings = []
     if manager is not None and not getattr(manager, "ready", True):
         findings.append(
             Finding("info", "states_not_loaded", "The client has not loaded beamline states yet")
         )
-    findings += [_state_finding(state) for state in states if state["status"] != "valid"]
+    findings += [_state_finding(state) for state in listed if state["status"] != "valid"]
     findings += _interlock_findings(states, interlock)
 
-    data = {"states": states, "interlock": interlock}
-    summary = _states_summary(states, len(configs), interlock)
-    return _answer(summary, findings, data, truncated=len(configs) > MAX_STATES)
+    data = {"states": listed, "interlock": interlock}
+    summary = _states_summary(states, interlock)
+    return _answer(summary, findings, data, truncated=len(states) > MAX_STATES)
 
 
 def beamline_states(connection: BecConnection) -> dict[str, Any]:

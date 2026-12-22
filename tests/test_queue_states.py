@@ -497,6 +497,35 @@ def test_states_stale_interlock_lock(connector, make_client):
     assert "still carries the scan interlock lock" in result["findings"][0]
 
 
+def test_states_beyond_the_listed_ones_are_judged_too(connector, make_client, monkeypatch):
+    monkeypatch.setattr(queue_states, "MAX_STATES", 2)
+    _publish_states(
+        connector,
+        ("vacuum", "valid", "ok"),
+        ("cooling", "valid", "ok"),
+        ("shutter_open", "valid", "Shutter is open"),
+        ("samx_in_range", "invalid", "samx out of limits"),
+    )
+    _set_interlock(
+        connector, enabled=True, watched={"shutter_open": ["valid"], "samx_in_range": ["valid"]}
+    )
+
+    result = beamline_states_digest(make_client())
+
+    # the state with a problem is listed, although it comes last
+    assert [state["name"] for state in result["data"]["states"]] == ["samx_in_range", "vacuum"]
+    assert result["truncated"] is True
+    assert result["summary"] == (
+        "4 beamline state(s): 1 invalid, 3 valid. Scan interlock enabled (pause_scan), watching "
+        "2 state(s), tripped by samx_in_range."
+    )
+    # shutter_open is valid and configured, only not listed
+    assert [(finding["code"], finding["subject"]) for finding in _structured(result)] == [
+        ("state_invalid", "samx_in_range"),
+        ("interlock_tripped", "scan_interlock"),
+    ]
+
+
 def test_states_none_configured(connector, make_client):
     client = make_client(interlock=False)
 
