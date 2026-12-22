@@ -13,6 +13,7 @@ can share one index file without locking.
 from __future__ import annotations
 
 import gzip
+import http.client
 import json
 import math
 import os
@@ -250,25 +251,28 @@ class _Snapshot:
 
 def _read_pages(payload: dict[str, Any]) -> dict[str, _Page]:
     pages: dict[str, _Page] = {}
-    for page_data in payload.get("pages", []):
-        path = page_data["path"]
-        page_sections = tuple(
-            _Section(
-                page=path,
-                heading=section.get("heading"),
-                level=int(section.get("level", 1)),
-                text=section["text"].strip(),
+    try:
+        for page_data in payload.get("pages", []):
+            path = page_data["path"]
+            page_sections = tuple(
+                _Section(
+                    page=path,
+                    heading=section.get("heading"),
+                    level=int(section.get("level", 1)),
+                    text=section["text"].strip(),
+                )
+                for section in page_data.get("sections", [])
+                if section.get("text", "").strip()
             )
-            for section in page_data.get("sections", [])
-            if section.get("text", "").strip()
-        )
-        if page_sections:
-            pages[path] = _Page(
-                path=path,
-                title=page_data["title"],
-                url=page_data.get("url"),
-                sections=page_sections,
-            )
+            if page_sections:
+                pages[path] = _Page(
+                    path=path,
+                    title=page_data["title"],
+                    url=page_data.get("url"),
+                    sections=page_sections,
+                )
+    except (KeyError, TypeError, AttributeError) as exc:
+        raise ValueError(f"malformed docs index: {exc!r}") from exc
     return pages
 
 
@@ -352,7 +356,7 @@ class DocsIndex:
         """Load the index; on failure keep the last good one (None if there is none yet)."""
         try:
             snapshot = self._load_configured()
-        except (OSError, ValueError) as exc:
+        except (OSError, ValueError, http.client.HTTPException) as exc:
             self._error = f"Could not load the docs index from {self.location}: {exc}."
             return self._snapshot
         self._error = None

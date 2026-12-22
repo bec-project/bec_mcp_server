@@ -3,6 +3,7 @@ import http.server
 import json
 import os
 import shutil
+import socketserver
 import subprocess
 import sys
 import textwrap
@@ -518,6 +519,30 @@ def test_bad_gzip_refresh_keeps_serving_the_last_good_index(tmp_path, damage):
     assert "invalid gzip docs index" in described["error"]
 
 
+@pytest.mark.parametrize(
+    "pages",
+    [
+        [{"title": "No path", "sections": [{"text": "x"}]}],
+        [{"path": "a.md", "sections": [{"text": "x"}]}],
+        [{"path": "a.md", "title": "A", "sections": [{"text": None}]}],
+        ["a.md"],
+        {"a.md": "A"},
+        None,
+    ],
+)
+def test_an_index_with_unexpected_pages_is_refused_like_any_broken_one(tmp_path, pages):
+    docs, index_path = _docs(tmp_path)
+    expected = docs.search("profile picker")
+    payload = json.loads(index_path.read_text(encoding="utf-8")) | {"pages": pages}
+    index_path.write_text(json.dumps(payload), encoding="utf-8")
+    os.utime(index_path, (0, 0))
+
+    assert docs.search("profile picker") == expected
+    assert "malformed docs index" in docs.describe()["error"]
+    with pytest.raises(search.DocsUnavailableError, match="malformed docs index"):
+        DocsIndex(DocsIndexConfig(location=str(index_path))).toc()
+
+
 @pytest.mark.parametrize("as_url", [False, True])
 def test_a_local_index_is_only_read_when_it_changed(tmp_path, as_url):
     folder = tmp_path / "bec docs"
@@ -620,6 +645,52 @@ def test_url_is_downloaded_again_after_the_refresh_interval(tmp_path, http_index
     docs._next_fetch = 0.0  # the refresh interval has passed
 
     assert docs.search("zzz_fresh_marker")["results"][0]["path"] == "fresh.md"
+
+
+def _http_answer(body, damage=None):
+    """The bytes of an HTTP response with ``body``, or of one gone wrong."""
+    if damage == "not http":
+        return b"ready\r\n\r\n"
+    if damage == "broken off in a chunk":
+        return (
+            b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n%x\r\n" % len(body) + body[:99]
+        )
+    head = b"HTTP/1.1 200 OK\r\nContent-Length: %d\r\n\r\n" % len(body)
+    return head + (body[:99] if damage == "broken off" else body)
+
+
+@pytest.mark.parametrize("damage", ["broken off", "broken off in a chunk", "not http"])
+def test_a_failed_download_keeps_the_last_good_index(tmp_path, damage):
+    build_docs_index(_make_docs_repo(tmp_path), tmp_path / "index.json")
+    body = (tmp_path / "index.json").read_bytes()
+    answers = [_http_answer(body), _http_answer(body, damage)]
+
+    class Handler(socketserver.StreamRequestHandler):
+        def handle(self):
+            while self.rfile.readline().strip():
+                pass
+            self.wfile.write(answers.pop(0))
+
+    with socketserver.TCPServer(("127.0.0.1", 0), Handler) as server:
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        try:
+            url = f"http://127.0.0.1:{server.server_address[1]}/index.json"
+            docs = DocsIndex(DocsIndexConfig(location=url))
+            expected = docs.search("profile picker")
+            docs._next_fetch = 0.0  # the refresh interval has passed
+
+            assert docs.search("profile picker") == expected
+            assert "Could not load the docs index" in docs.describe()["error"]
+            assert answers == []
+        finally:
+            server.shutdown()
+
+
+def test_a_mistyped_url_is_reported_as_unavailable():
+    docs = DocsIndex(DocsIndexConfig(location="https://docs.example.org/bec docs index.json"))
+
+    with pytest.raises(search.DocsUnavailableError, match="bec docs index.json"):
+        docs.search("line scan")
 
 
 def test_a_refresh_does_not_hold_up_other_searches(tmp_path, http_index, monkeypatch):
