@@ -160,14 +160,6 @@ def test_long_client_lists_are_capped(make_connection):
     assert len(result["data"]["clients"]["listed"]) == 20
 
 
-def test_unreachable_bec_is_an_answer_not_an_exception(make_connection):
-    connection = make_connection(swallow_failure=True)
-    for result in (status_tools.status(connection), status_tools.ping(connection)):
-        assert result["ok"] is False
-        assert result["summary"].startswith("BEC is unreachable: Could not connect")
-        assert result["data"]["redis"]["answered"] is False
-
-
 def test_ping_counts_services_and_clients(make_connection):
     result = status_tools.ping(_connection(make_connection, _healthy_statuses()))
     assert result["ok"] is True

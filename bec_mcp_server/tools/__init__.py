@@ -8,6 +8,7 @@ a blocking function on the BEC worker pool under the per-call deadline; the serv
 
 from __future__ import annotations
 
+import functools
 import json
 from dataclasses import dataclass
 from typing import Any, Awaitable, Callable, Iterable, Literal, Protocol
@@ -15,6 +16,7 @@ from typing import Any, Awaitable, Callable, Iterable, Literal, Protocol
 from mcp_types import ToolAnnotations
 
 from bec_mcp_server.audit import AuditLog
+from bec_mcp_server.bec.connection import BecUnavailableError
 from bec_mcp_server.runtime import Runtime
 from bec_mcp_server.settings import Settings
 
@@ -58,10 +60,28 @@ class ToolContext:
     async def bec_call(self, func: Callable[..., Any], /, *args: Any, **kwargs: Any) -> Any:
         """Run blocking BEC work on the BEC pool, bounded by the per-call deadline.
 
-        This is the ``call`` that BEC tool modules receive. Expected failures (``ConnectionError``,
-        ``LookupError``, ``ValueError``, ``TimeoutError``) reach the agent with their message.
+        This is the ``call`` that BEC tool modules receive. When BEC cannot be reached, every tool
+        gives the same answer, ``ok: false`` with the reason: "BEC is down" is what the agent wants
+        to know, not a failure of the tool. Other expected failures (``LookupError``,
+        ``ValueError``, ``TimeoutError``) reach the agent as errors with their message.
         """
-        return await self.runtime.call("bec", func, *args, **kwargs)
+
+        @functools.wraps(func)
+        def answer(*args: Any, **kwargs: Any) -> Any:
+            try:
+                return func(*args, **kwargs)
+            except BecUnavailableError as exc:
+                reason = Finding(
+                    "error", "bec_unreachable", str(exc), subject="redis", next_tool="mcp_status"
+                )
+                return tool_result(
+                    False,
+                    f"BEC is unreachable: {exc}",
+                    findings=[reason],
+                    data={"redis": {"address": self.connection.state().get("redis")}},
+                )
+
+        return await self.runtime.call("bec", answer, *args, **kwargs)
 
 
 Severity = Literal["error", "warning", "info"]

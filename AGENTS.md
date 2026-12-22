@@ -109,9 +109,11 @@ with the `call_tool` fixture (see `tests/test_app.py`), not only its helper.
 - Every tool returns `tool_result()`: the keys `ok`, `summary`, `findings`, `data`, `truncated`.
   Findings are `Finding` objects, which read as `<Severity>: <sentence>. Next: <tool>(<args>).` and
   get a structured twin in `data["findings"]`.
-- Expected failures (BEC down, an unknown name, a deadline) raise `ConnectionError`, `LookupError`,
-  `ValueError` or `TimeoutError` with a message written for the agent; anything else, such as a
-  `KeyError`, is treated as a crash, and its text stays in the server log.
+- BEC being unreachable is an answer, not a failure: tools let the connection's
+  `BecUnavailableError` through, and `call` turns it into the same `ok: false` answer for every tool.
+- Expected failures (an unknown name, a refused read, a deadline) raise `ConnectionError`,
+  `LookupError`, `ValueError` or `TimeoutError` with a message written for the agent; anything else,
+  such as a `KeyError`, is treated as a crash, and its text stays in the server log.
 
 ## Related Repositories
 

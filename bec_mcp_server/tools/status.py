@@ -2,8 +2,6 @@
 
 Both read only what the client already has: a Redis PING, the public ``client.service_status``
 and the service metrics BECService caches next to it. Neither starts anything on the BEC side.
-When BEC cannot be reached they answer ``ok: false`` with the reason instead of raising, because
-"BEC is down" is the answer to the question, not a tool failure.
 """
 
 from __future__ import annotations
@@ -14,7 +12,7 @@ from importlib import metadata
 from typing import Any
 
 from bec_mcp_server.bec import compat
-from bec_mcp_server.bec.connection import BecConnection, BecUnavailableError
+from bec_mcp_server.bec.connection import BecConnection
 from bec_mcp_server.bec.digest import age_s, jsonable, short_service_name
 from bec_mcp_server.tools import READ_ONLY_TOOL, BecCall, Finding, tool_result
 
@@ -113,25 +111,11 @@ def _redis_digest(connection: BecConnection, client: Any) -> dict[str, Any]:
     return digest
 
 
-def _unreachable(connection: BecConnection, exc: BecUnavailableError) -> dict[str, Any]:
-    return tool_result(
-        False,
-        f"BEC is unreachable: {exc}",
-        findings=[
-            Finding("error", "bec_unreachable", str(exc), subject="redis", next_tool="mcp_status")
-        ],
-        data={"redis": {"address": connection.redis_target, "answered": False}},
-    )
-
-
 def ping(connection: BecConnection) -> dict[str, Any]:
     """Redis round trip through the BEC client, and how many services publish a status."""
-    try:
-        with connection.use() as client:
-            redis = _redis_digest(connection, client)
-            names = list(client.service_status)
-    except BecUnavailableError as exc:
-        return _unreachable(connection, exc)
+    with connection.use() as client:
+        redis = _redis_digest(connection, client)
+        names = list(client.service_status)
     clients = sum(1 for name in names if _is_client(name))
     services = len(names) - clients
     redis["services_publishing"] = services
@@ -146,14 +130,11 @@ def ping(connection: BecConnection) -> dict[str, Any]:
 
 def status(connection: BecConnection) -> dict[str, Any]:
     """Health of BEC's services: core services, their status, version, host, CPU and memory."""
-    try:
-        with connection.use() as client:
-            redis = _redis_digest(connection, client)
-            statuses = dict(client.service_status)
-            metrics = compat.service_metrics(client)
-            own_name = compat.own_service_name(client)
-    except BecUnavailableError as exc:
-        return _unreachable(connection, exc)
+    with connection.use() as client:
+        redis = _redis_digest(connection, client)
+        statuses = dict(client.service_status)
+        metrics = compat.service_metrics(client)
+        own_name = compat.own_service_name(client)
 
     core, others, clients = _group_services(statuses, metrics, own_name)
     findings = _core_findings(core)

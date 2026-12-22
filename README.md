@@ -104,8 +104,8 @@ the outcome of every call, including calls to unknown tools or with invalid argu
 | `bec_status` | Whether BEC is healthy: each core service's status, version, host, CPU and memory, plus other services and clients |
 
 Every tool answers with the same top-level keys: `ok`, `summary`, `findings`, `data` and
-`truncated`. When BEC is unreachable, `bec_ping` and `bec_status` answer `ok: false` with the
-reason rather than failing.
+`truncated`. When BEC is unreachable, every tool that reads it answers `ok: false` with the reason
+rather than failing.
 
 ## Documentation search
 

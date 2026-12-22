@@ -56,6 +56,30 @@ def test_every_tool_answers_a_call_without_arguments(call_tool, stdout_guard):
         assert set(payload) == ANSWER_KEYS, tool.name
 
 
+def test_every_bec_tool_gives_the_same_answer_when_bec_is_unreachable(make_connection, call_tool):
+    app = build_app(connection=make_connection(swallow_failure=True))
+    without_bec = {"mcp_status"}
+    for tool in _list_tools(app.server):
+        if tool.name in without_bec:
+            continue
+        payload = _payload(call_tool(app.server, tool.name))
+        assert payload["ok"] is False, tool.name
+        reason = "Could not connect to BEC's Redis at localhost:6379."
+        assert payload["summary"].startswith(f"BEC is unreachable: {reason}"), tool.name
+        assert payload["findings"][0].startswith(f"Error: {reason}"), tool.name
+        assert payload["data"] == {
+            "redis": {"address": "localhost:6379"},
+            "findings": [
+                {
+                    "severity": "error",
+                    "code": "bec_unreachable",
+                    "subject": "redis",
+                    "next": {"tool": "mcp_status", "args": {}},
+                }
+            ],
+        }, tool.name
+
+
 def test_tool_descriptions_are_one_sentence():
     for tool in _list_tools(build_app().server):
         assert tool.description.count(". ") == 0, tool.name
