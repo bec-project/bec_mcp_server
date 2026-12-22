@@ -729,8 +729,7 @@ def logs(  # pylint: disable=too-many-arguments,too-many-positional-arguments
 ) -> dict[str, Any]:
     """bec_logs: read the log stream and the client's alarms, then digest them.
 
-    BEC being unreachable raises BecUnavailableError, a ConnectionError the runtime hands to
-    the agent with its message.
+    Raises BecUnavailableError when BEC cannot be reached.
     """
     check_arguments(level, minutes, detail)
     with connection.use() as client:

@@ -172,7 +172,7 @@ def test_bec_logs_writes_nothing_to_stdout(stdout_guard):
         logs(connection(fake_client(stream, [alarm("boom")])), level="error", minutes=5)
 
 
-def test_unreachable_bec_raises_a_connection_error_for_the_agent():
+def test_unreachable_bec_raises_the_error_of_the_shared_answer():
     client = fake_client([log("a")])
     conn = connection(client)
     logs(conn)
@@ -585,9 +585,9 @@ def test_bec_logs_through_the_app(call_tool, stdout_guard):
 def test_bec_logs_through_the_app_when_bec_is_down(call_tool):
     client = fake_client([log("a")])
     client.connector.up = False
-    result = call_tool(build_app(connection=connection(client)).server, "bec_logs")
-    assert result.is_error
-    assert "Redis" in result.content[0].text
+    payload = _payload(call_tool(build_app(connection=connection(client)).server, "bec_logs"))
+    assert payload["ok"] is False
+    assert payload["summary"].startswith("BEC is unreachable: ")
 
 
 def test_bec_logs_through_the_app_ignores_letter_case(call_tool):
