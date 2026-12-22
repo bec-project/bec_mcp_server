@@ -21,7 +21,7 @@ from pydantic import Field
 
 from bec_mcp_server.bec import compat
 from bec_mcp_server.bec.connection import BecConnection
-from bec_mcp_server.bec.digest import age_s
+from bec_mcp_server.bec.digest import age_s, jsonable
 from bec_mcp_server.tools import READ_ONLY_TOOL, BecCall, Finding, tool_result
 
 if TYPE_CHECKING:  # pragma: no cover
@@ -40,6 +40,14 @@ MAX_STATES = 50
 #: request blocks listed per queue item
 _MAX_REQUESTS_PER_ITEM = 3
 
+#: requests of a finished item, the last ones, whose devices are asked for their results, and
+#: the results read of each
+MAX_REQUESTS_CHECKED = 10
+_MAX_RESULTS = 50
+
+#: failed devices a finding describes before switching to a count
+_MAX_FAILURES_NAMED = 3
+
 #: characters kept from a request's arguments, a state's parameters or a state's label
 _MAX_TEXT_CHARS = 160
 
@@ -51,6 +59,9 @@ _ACTIVE_ITEM_STATUSES = {"RUNNING", "PAUSED", "DEFERRED_PAUSE"}
 
 #: how to say that a request was stopped on purpose, by the reason BEC records
 _STOPPED_ON_PURPOSE = {"user": "was stopped by a user", "restart": "was stopped to restart it"}
+
+#: the error ophyd_devices ends a move with when the device is stopped on the way
+DEVICE_STOPPED = "DeviceStopError"
 
 _STATUS_ORDER = ("invalid", "warning", "unknown", "valid")
 
@@ -68,6 +79,14 @@ def read_scan_progress(client: BECClient) -> messages.ProgressMessage | None:
 def read_scan_status(client: BECClient, scan_id: str) -> messages.ScanStatusMessage | None:
     """Latest status message of one scan."""
     return client.connector.get(MessageEndpoints.public_scan_info(scan_id))
+
+
+def read_move_results(client: BECClient, request_id: str) -> list[messages.DeviceReqStatusMessage]:
+    """How the moves of one request ended, one message per device that is done; kept for 1 h."""
+    entries = client.connector.get_last(
+        MessageEndpoints.device_req_status(request_id), count=_MAX_RESULTS
+    )
+    return [entry["data"] for entry in entries or []]
 
 
 def read_available_states(client: BECClient) -> list[messages.BeamlineStateConfig] | None:
@@ -225,9 +244,34 @@ def _running(
     return running
 
 
-def _history_entry(msg: messages.ScanQueueHistoryMessage) -> dict[str, Any]:
-    info = msg.info
+def failure_reason(result: messages.DeviceReqStatusMessage) -> str:
+    """Why a move failed, such as ``LimitError: position=100 not within limits (-50, 50)``."""
+    info = jsonable(result.metadata.get("error_info")) or {}
+    kind = info.get("exception_type")
+    for line in str(info.get("compact_error_message") or "").splitlines():
+        if kind and f"{kind}:" in line:
+            return _clip(line.strip())
+    return kind or "no reason given"
+
+
+def _failed_devices(client: BECClient, msg: messages.ScanQueueHistoryMessage) -> dict[str, str]:
+    """Devices that did not finish their move, with the reason.
+
+    A plain ``mv`` does not wait for its motors. BEC records it as COMPLETED and raises no alarm
+    when a motor refuses the target or fails on the way; only the device's own result says so.
+    """
+    moves = [block for block in msg.info.request_blocks if not block.is_scan]
     return {
+        result.device: failure_reason(result)
+        for block in moves[-MAX_REQUESTS_CHECKED:]
+        for result in read_move_results(client, block.RID)
+        if not result.success
+    }
+
+
+def _history_entry(client: BECClient, msg: messages.ScanQueueHistoryMessage) -> dict[str, Any]:
+    info = msg.info
+    entry = {
         "status": msg.status,
         "reason": info.reason,
         "queue": msg.queue,
@@ -235,6 +279,10 @@ def _history_entry(msg: messages.ScanQueueHistoryMessage) -> dict[str, Any]:
         "scan_numbers": [number for number in info.scan_number if number is not None],
         "queue_id": msg.queue_id,
     }
+    failed = _failed_devices(client, msg)
+    if failed:
+        entry["failed_devices"] = failed
+    return entry
 
 
 def _request_label(running: dict[str, Any]) -> str:
@@ -317,11 +365,30 @@ def _running_findings(running: dict[str, Any] | None) -> list[Finding]:
 
 
 def _history_findings(past: list[dict[str, Any]]) -> list[Finding]:
-    if not past or past[0]["status"] == "COMPLETED":
+    if not past:
         return []
     last = past[0]
     scans = ", ".join(f"#{number}" for number in last["scan_numbers"]) or "no scan number"
     label = f"The last finished request ({', '.join(last['requests'])}, {scans})"
+    if last["status"] == "COMPLETED":
+        failed = last.get("failed_devices")
+        if not failed:
+            return []
+        stopped = all(reason.startswith(DEVICE_STOPPED) for reason in failed.values())
+        device = next(iter(failed))
+        details = [f"{name} failed: {reason}" for name, reason in failed.items()]
+        if len(details) > _MAX_FAILURES_NAMED:
+            details[_MAX_FAILURES_NAMED:] = [f"{len(details) - _MAX_FAILURES_NAMED} more failed"]
+        return [
+            Finding(
+                "info" if stopped else "warning",
+                "last_move_failed",
+                f"{label} is recorded as COMPLETED, but {'; '.join(details)}",
+                subject=device,
+                next_tool="bec_device_diagnose",
+                next_args={"device": device},
+            )
+        ]
     if last["reason"] in _STOPPED_ON_PURPOSE:
         return [
             Finding(
@@ -365,7 +432,10 @@ def _queue_summary(
     if past:
         last = past[0]
         scans = "".join(f" #{number}" for number in last["scan_numbers"])
-        parts.append(f"last finished: {', '.join(last['requests'])}{scans} {last['status']}")
+        text = f"last finished: {', '.join(last['requests'])}{scans} {last['status']}"
+        if last.get("failed_devices"):
+            text += f", but {', '.join(last['failed_devices'])} failed"
+        parts.append(text)
     summary = "; ".join(parts) + "."
     return summary[0].upper() + summary[1:]
 
@@ -395,7 +465,7 @@ def queue_digest(client: BECClient, history: int = 5) -> dict[str, Any]:
     findings += _running_findings(running)
 
     history = max(0, min(int(history), MAX_HISTORY))
-    past = [_history_entry(msg) for msg in (storage.queue_history or [])[:history]]
+    past = [_history_entry(client, msg) for msg in (storage.queue_history or [])[:history]]
     findings += _history_findings(past)
 
     data = {"queues": queue_data, "running": running, "history": past}

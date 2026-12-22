@@ -323,6 +323,98 @@ def test_a_request_stopped_on_purpose_is_no_problem(connector, make_client, reas
     assert result["summary"].endswith("last finished: line_scan #12 STOPPED.")
 
 
+def _report_move(connector, device, error=None):
+    """The status the device server publishes once a plain mv of ``device`` has ended."""
+    error_info = None
+    if error is not None:
+        error_info = messages.ErrorInfo(
+            error_message=f"{error}\nThe status DeviceStatus from device {device} failed",
+            compact_error_message=f"An error occurred during 'set' on device '{device}'.\n\n{error}",
+            exception_type=error.split(":")[0],
+            device=device,
+        )
+    connector.xadd(
+        MessageEndpoints.device_req_status("rid-None"),
+        {
+            "data": messages.DeviceReqStatusMessage(
+                device=device,
+                success=error is None,
+                request_id="rid-None",
+                metadata={"action": "set", "error_info": error_info},
+            )
+        },
+        expire=3600,
+    )
+
+
+def test_a_move_that_failed_is_reported_although_bec_records_it_as_completed(
+    connector, make_client
+):
+    _publish_queue(connector, [])
+    _push_history(
+        connector, _queue_entry(status="COMPLETED", scan_type="mv", scan_number=None, scan_id=None)
+    )
+    _report_move(connector, "samy")
+    _report_move(connector, "samx", "LimitError: position=100 not within limits (-50, 50)")
+
+    result = queue_digest(make_client())
+
+    assert result["ok"] is False
+    assert result["summary"].endswith("last finished: mv COMPLETED, but samx failed.")
+    assert result["findings"] == [
+        "Warning: The last finished request (mv, no scan number) is recorded as COMPLETED, but "
+        "samx failed: LimitError: position=100 not within limits (-50, 50). "
+        'Next: bec_device_diagnose(device="samx").'
+    ]
+    assert result["data"]["history"][0]["failed_devices"] == {
+        "samx": "LimitError: position=100 not within limits (-50, 50)"
+    }
+
+
+def test_only_the_first_failures_of_a_large_move_are_described(connector, make_client):
+    _publish_queue(connector, [])
+    _push_history(
+        connector, _queue_entry(status="COMPLETED", scan_type="mv", scan_number=None, scan_id=None)
+    )
+    for number in range(8):
+        _report_move(connector, f"motor{number}", "TimeoutError: no answer")
+
+    result = queue_digest(make_client())
+
+    assert result["findings"][0].count("TimeoutError") == 3
+    assert "; 5 more failed. Next:" in result["findings"][0]
+    assert len(result["data"]["history"][0]["failed_devices"]) == 8
+
+
+def test_a_motor_stopped_on_the_way_is_no_problem(connector, make_client):
+    _publish_queue(connector, [])
+    _push_history(
+        connector, _queue_entry(status="COMPLETED", scan_type="mv", scan_number=None, scan_id=None)
+    )
+    _report_move(connector, "samx", "DeviceStopError: samx was stopped")
+
+    result = queue_digest(make_client())
+
+    assert result["ok"] is True
+    assert result["findings"][0].startswith("Info: The last finished request (mv")
+
+
+def test_moves_that_arrived_or_are_under_way_need_no_mention(connector, make_client):
+    _publish_queue(connector, [])
+    _push_history(
+        connector, _queue_entry(status="COMPLETED", scan_type="mv", scan_number=None, scan_id=None)
+    )
+    client = make_client()
+
+    under_way = queue_digest(client)
+    _report_move(connector, "samx")
+    arrived = queue_digest(client)
+
+    for result in (under_way, arrived):
+        assert result["findings"] == []
+        assert "failed_devices" not in result["data"]["history"][0]
+
+
 def test_queue_locked_by_interlock(connector, make_client):
     lock = messages.ScanQueueLock(
         identifier=queue_states.INTERLOCK_LOCK_ID,
