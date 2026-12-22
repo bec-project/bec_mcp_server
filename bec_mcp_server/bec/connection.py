@@ -295,8 +295,7 @@ class BecConnection:
             except redis.exceptions.NoPermissionError as exc:
                 raise ConnectionError(
                     f"BEC's Redis at {self.redis_target} refused a read to the account "
-                    f"{self.config.username or 'default'!r}: {exc}. The account's ACL rules must "
-                    "allow it."
+                    f"{self._account!r}: {exc}. The account's ACL rules must allow it."
                 ) from exc
             except _redis_failure_types() as exc:
                 message = self._describe_redis_failure(exc)
@@ -462,11 +461,20 @@ class BecConnection:
             return False
 
     def _describe_start_failure(self, exc: BaseException) -> str:
+        import redis.exceptions  # pylint: disable=import-outside-toplevel
+
         name = type(exc).__name__
         if name == "BECAuthenticationError":
             return (
                 f"Redis at {self.redis_target} refused every account this server tried. "
                 "Give the server its own account with --acl-file or BEC_MCP_ACL_FILE."
+            )
+        if isinstance(exc, redis.exceptions.NoPermissionError):
+            # a client writes BEC's default settings when it finds none
+            return (
+                f"BEC's Redis at {self.redis_target} refused the account {self._account!r} while "
+                f"the BEC client started: {exc}. Start BEC first if it has never run on this "
+                "Redis; otherwise the account's ACL rules lack a grant."
             )
         if isinstance(exc, _redis_failure_types()):
             return self._describe_redis_failure(exc)
@@ -560,6 +568,10 @@ class BecConnection:
                 self._safe_shutdown(client)
         finally:
             self._start_lock.release()
+
+    @property
+    def _account(self) -> str:
+        return self.config.username or "default"
 
     @property
     def redis_target(self) -> str:

@@ -111,6 +111,26 @@ def test_refused_login_points_at_the_acl_file(make_connection):
         connection.connect()
 
 
+def test_a_refused_key_at_start_points_at_an_empty_redis_or_the_acl_rules(make_connection):
+    # the first BEC client on an empty Redis writes defaults such as the interlock setting, which
+    # the server's read-only account may not do
+    refusal = "Permission denied for endpoint user/actor/builtin/scan_interlock/config/enabled"
+    connection = make_connection(
+        BecConnectionConfig(host="bec-host", username="mcp_ro", password="pw"),
+        start_error=redis.exceptions.NoPermissionError(refusal),
+    )
+
+    with pytest.raises(BecUnavailableError) as error:
+        connection.connect()
+
+    assert str(error.value) == (
+        f"BEC's Redis at bec-host:6379 refused the account 'mcp_ro' while the BEC client started: "
+        f"{refusal}. Start BEC first if it has never run on this Redis; otherwise the account's "
+        "ACL rules lack a grant."
+    )
+    assert connection.factory.clients[0].shutdown_calls
+
+
 def test_fallback_to_another_account_is_refused(make_connection):
     connection = make_connection(
         BecConnectionConfig(host="localhost", username="mcp_ro", password="pw"), username="default"
