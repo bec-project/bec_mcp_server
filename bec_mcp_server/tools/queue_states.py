@@ -20,7 +20,7 @@ from bec_lib.endpoints import MessageEndpoints
 from pydantic import Field
 
 from bec_mcp_server.bec import compat
-from bec_mcp_server.bec.connection import BecConnection, BecUnavailableError
+from bec_mcp_server.bec.connection import BecConnection
 from bec_mcp_server.bec.digest import age_s
 from bec_mcp_server.tools import READ_ONLY_TOOL, BecCall, Finding, tool_result
 
@@ -87,11 +87,6 @@ def _answer(
 ) -> dict[str, Any]:
     ok = all(finding.severity == "info" for finding in findings)
     return tool_result(ok, summary, findings=findings, data=data, truncated=truncated)
-
-
-def _unreachable(exc: BecUnavailableError) -> dict[str, Any]:
-    finding = Finding("error", "bec_unreachable", str(exc), subject="redis", next_tool="mcp_status")
-    return tool_result(False, f"BEC is unreachable: {exc}", findings=[finding])
 
 
 def _clip(text: str, limit: int = _MAX_TEXT_CHARS) -> str:
@@ -397,11 +392,8 @@ def queue_digest(client: BECClient, history: int = 5) -> dict[str, Any]:
 
 def queue(connection: BecConnection, history: int = 5) -> dict[str, Any]:
     """bec_queue: borrow the client and digest the queue."""
-    try:
-        with connection.use() as client:
-            return queue_digest(client, history=history)
-    except BecUnavailableError as exc:
-        return _unreachable(exc)
+    with connection.use() as client:
+        return queue_digest(client, history=history)
 
 
 # ---------------------------------------------------------------------- bec_beamline_states
@@ -575,11 +567,8 @@ def beamline_states_digest(client: BECClient) -> dict[str, Any]:
 
 def beamline_states(connection: BecConnection) -> dict[str, Any]:
     """bec_beamline_states: borrow the client and digest states and interlock."""
-    try:
-        with connection.use() as client:
-            return beamline_states_digest(client)
-    except BecUnavailableError as exc:
-        return _unreachable(exc)
+    with connection.use() as client:
+        return beamline_states_digest(client)
 
 
 # ---------------------------------------------------------------------- MCP registration
