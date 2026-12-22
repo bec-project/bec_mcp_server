@@ -45,6 +45,29 @@ def test_a_real_chained_bec_traceback():
     assert tb.root.frames[0].code == "method()"
 
 
+def test_an_exception_reads_as_one_line_with_all_it_says():
+    # the device's own error follows the line that names the device
+    tb = parse_traceback(SCAN_ABORTION_TRACEBACK)
+
+    assert tb.root.text() == (
+        "DeviceInstructionError: An error occurred during 'set' on device 'samx'. "
+        "LimitError: position=50 not within limits (-5, 5)"
+    )
+    # the abort around it has no message
+    assert tb.reason() == tb.root.text()
+
+
+def test_the_reason_is_what_the_last_exception_says():
+    raised = 'Traceback (most recent call last):\n  File "scan.py", line 9, in run\nScanAbortion: '
+    text = f"{SIMPLE}\n\nThe above exception was the direct cause of the following exception:\n\n"
+
+    assert parse_traceback(f"{text}{raised}no beam").reason() == "ScanAbortion: no beam"
+    cut_off = parse_traceback(f"{text}{raised.removesuffix('ScanAbortion: ')}")
+    assert cut_off.reason() == parse_traceback(SIMPLE).reason()
+    without_message = parse_traceback(SIMPLE.partition(": Expecting value")[0])
+    assert without_message.reason() == "JSONDecodeError"
+
+
 def test_origin_is_the_innermost_bec_frame_of_the_first_exception():
     origin = parse_traceback(SCAN_ABORTION_TRACEBACK).origin()
 

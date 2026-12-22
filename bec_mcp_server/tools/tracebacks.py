@@ -37,6 +37,8 @@ INNER_FRAMES = 8
 OUTER_FRAMES = 2
 #: characters kept of an exception message in a digest
 MESSAGE_CHARS = 1500
+#: characters kept of an exception message where the exception is named in one line
+LINE_CHARS = 300
 
 _ANSI_RE = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")
 _HEADER_RE = re.compile(r"(?:Exception Group )?Traceback \(most recent call last\):")
@@ -146,9 +148,13 @@ class RaisedException:
         return self.type.rsplit(".", 1)[-1]
 
     def text(self) -> str:
-        """``Type: first line of the message``."""
-        first = self.message.splitlines()[0] if self.message else ""
-        return f"{self.short_type}: {first}" if first else self.short_type
+        """``Type: message`` in one line.
+
+        All lines of the message count: BEC names the device in the first one and puts the
+        device's own error below it.
+        """
+        message = _clip(" ".join(self.message.split()), LINE_CHARS)
+        return f"{self.short_type}: {message}" if message else self.short_type
 
 
 @dataclass(frozen=True)
@@ -176,6 +182,14 @@ class Traceback:
     def root(self) -> RaisedException:
         """The first exception of the chain, usually closest to the real cause."""
         return self.chain[0]
+
+    def reason(self) -> str | None:
+        """The last exception that says something; None when the text ends before any does.
+
+        A bare ScanAbortion does not say what failed, the exception it was raised from does.
+        """
+        told = [e for e in self.chain if e.message] or [e for e in self.chain if e.type != "?"]
+        return told[-1].text() if told else None
 
     @property
     def frames(self) -> list[Frame]:

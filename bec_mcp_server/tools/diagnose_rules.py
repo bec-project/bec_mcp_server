@@ -29,6 +29,7 @@ from bec_mcp_server.tools.diagnose_state import (
     ServiceState,
     Snapshot,
 )
+from bec_mcp_server.tools.tracebacks import parse_traceback
 
 TOOL_STATUS = "bec_status"
 TOOL_DEVICES = "bec_devices"
@@ -108,8 +109,13 @@ def _names(names: Sequence[str]) -> str:
 def _quote(text: str) -> str:
     """The telling line of an untrusted text, cleaned, shortened and in quotes.
 
-    That is the first non-empty line, or the exception at the end when the text is a traceback.
+    That is the first non-empty line. A traceback is quoted by the exception that says what
+    failed, after what was logged before it.
     """
+    traceback = parse_traceback(text or "")
+    if traceback is not None and (reason := traceback.reason()):
+        logged = traceback.prefix.split("\n", 1)[0]
+        text = f"{logged} {reason}"
     lines = [line.strip() for line in _ANSI_RE.sub("", text or "").splitlines() if line.strip()]
     if len(lines) > 1 and lines[0].startswith("Traceback"):
         lines = lines[-1:]
@@ -144,8 +150,11 @@ def _recent(timestamp: float | None, snapshot: Snapshot) -> bool:
 
 
 def _failure_reason(text: str) -> str:
-    """The most telling line of an init-failure log: the exception at the end of a traceback."""
+    """What an init-failure log says went wrong: the exception of its traceback, if it has one."""
     text = (text or "").rstrip().removesuffix(_LOAD_FAILED_END)
+    traceback = parse_traceback(text)
+    if traceback is not None and (reason := traceback.reason()):
+        return reason
     lines = [line.strip() for line in _ANSI_RE.sub("", text).splitlines() if line.strip()]
     if len(lines) > 1:
         return lines[-1]
