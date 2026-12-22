@@ -418,8 +418,9 @@ def _range_summary(
     return " ".join(parts)
 
 
-def log_range_tool(connection: BecConnection, request: RangeRequest) -> dict[str, Any]:
-    """bec_log_range: read the cache (or the stream) and slice it."""
+def log_range_tool(connection: BecConnection, **arguments: Any) -> dict[str, Any]:
+    """bec_log_range: check the arguments, read the cache (or the stream) and slice it."""
+    request = range_request(**arguments)
     source = read_logs(connection)
     return log_range(_records(source), request, source)
 
@@ -894,8 +895,9 @@ def _analysis_summary(  # pylint: disable=too-many-locals
     return " ".join(parts)
 
 
-def log_analysis_tool(connection: BecConnection, request: AnalysisRequest) -> dict[str, Any]:
-    """bec_log_analysis: read the cache (or the stream) and find its incidents."""
+def log_analysis_tool(connection: BecConnection, **arguments: Any) -> dict[str, Any]:
+    """bec_log_analysis: check the arguments, read the cache (or the stream), find incidents."""
+    request = analysis_request(**arguments)
     source = read_logs(connection)
     return log_analysis(_records(source), request, source)
 
@@ -944,7 +946,9 @@ def register(server: Any, connection: BecConnection, call: BecCall) -> None:
             int, Field(ge=1, le=MAX_RANGE_LIMIT, description="Most records to return.")
         ] = DEFAULT_RANGE_LIMIT,
     ) -> dict:
-        request = range_request(
+        return await call(
+            log_range_tool,
+            connection,
             around=around,
             before=before,
             after=after,
@@ -956,7 +960,6 @@ def register(server: Any, connection: BecConnection, call: BecCall) -> None:
             level=level,
             limit=limit,
         )
-        return await call(log_range_tool, connection, request)
 
     @server.tool(
         name="bec_log_analysis",
@@ -981,5 +984,11 @@ def register(server: Any, connection: BecConnection, call: BecCall) -> None:
             int, Field(ge=1, le=MAX_INCIDENTS, description="Most incidents to return.")
         ] = DEFAULT_INCIDENTS,
     ) -> dict:
-        request = analysis_request(minutes=minutes, service=service, level=level, limit=limit)
-        return await call(log_analysis_tool, connection, request)
+        return await call(
+            log_analysis_tool,
+            connection,
+            minutes=minutes,
+            service=service,
+            level=level,
+            limit=limit,
+        )

@@ -464,6 +464,19 @@ def test_analysis_and_range_through_the_app_on_the_cache(call_tool, stdout_guard
     connection.shutdown()
 
 
+@pytest.mark.parametrize(
+    "tool, arguments, text",
+    [
+        ("bec_log_range", {"since": "yesterday"}, "since must be an ISO 8601 time"),
+        ("bec_log_range", {"start": 10, "end": 5}, "ids grow with time"),
+    ],
+)
+def test_arguments_that_make_no_sense_come_back_as_advice(call_tool, tool, arguments, text):
+    app = build_app(connection=connection_for(stream_client(_stream(LIMIT_FAILURE))))
+    result = call_tool(app.server, tool, arguments)
+    assert result.is_error and text in result.content[0].text
+
+
 def test_without_the_cache_the_tools_read_the_stream(call_tool):
     client = stream_client(_stream(LIMIT_FAILURE))
     app = build_app(connection=connection_for(client, log_cache_size=0))
