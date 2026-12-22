@@ -575,7 +575,7 @@ def analysis_request(
         raise ValueError("minutes must be a positive number of minutes, or omitted for all.")
     now = time.time() if now is None else now
     return AnalysisRequest(
-        since=now - minutes * 60 if minutes is not None else None,
+        since=max(0.0, now - minutes * 60) if minutes is not None else None,
         service=service.strip().split("/")[0].lower() or None if service else None,
         threshold=LOG_LEVELS[_lowercase(level)] if level else LOG_LEVELS["error"],
         limit=max(1, min(int(limit), MAX_INCIDENTS)),

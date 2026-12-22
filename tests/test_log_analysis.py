@@ -397,6 +397,12 @@ def test_an_exception_logged_without_a_traceback_shows_its_type_and_value():
     assert "ValueError: no such status" in out["findings"][0]
 
 
+@pytest.mark.parametrize("minutes", [1e12, float("inf")])
+def test_a_window_longer_than_time_itself_covers_everything(minutes):
+    out = analyze(records_from([("ERROR", "ScanServer", "boom")]), minutes=minutes)
+    assert out["data"]["incidents_found"] == 1
+
+
 def test_a_quiet_log_says_so():
     out = analyze(fill(10))
     assert out["summary"] == "No errors, tracebacks or alarms in the 10 cached records."
