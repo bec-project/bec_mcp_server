@@ -32,7 +32,7 @@ from bec_mcp_server.bec.connection import BecConnection
 from bec_mcp_server.bec.digest import first_line, iso_time
 from bec_mcp_server.bec.log_stream import LOG_LEVELS, LogRecord, parse_log_message
 from bec_mcp_server.tools import READ_ONLY_TOOL, BecCall, Finding, tool_result
-from bec_mcp_server.tools.log_rules import UNCLASSIFIED, Rule, classify, devices_named
+from bec_mcp_server.tools.log_rules import STOP_RE, UNCLASSIFIED, Rule, classify, devices_named
 from bec_mcp_server.tools.logs import (
     LogLevelName,
     LogSource,
@@ -489,30 +489,39 @@ class Incident:  # pylint: disable=too-many-instance-attributes
         """How many records the failure has."""
         return len(self.records)
 
-    def text(self) -> str:
-        """The failure's message: the logged text and the exception chain."""
-        record = self.last
-        parts = [remove_traceback(record.message)]
-        if self.traceback is not None:
-            parts += [f"{e.type}: {e.message}" for e in self.traceback.chain]
-        if record.exception:
-            parts.append(record.exception)
-        return "\n".join(part for part in parts if part)
-
-    def types(self) -> str:
-        """The exception type names involved, the first exception of the chain first."""
-        names = []
-        if self.traceback is not None:
-            names += [e.type for e in self.traceback.chain]
-        if self.last.exception:
-            names.append(self.last.exception.split(":", 1)[0])
-        return " ".join(names)
-
     def severity(self) -> str:
         """The finding severity: the rule's override, else from the records' level."""
         if self.rule.severity is not None:
             return self.rule.severity
         return "error" if self.level_no >= LOG_LEVELS["error"] else "warning"
+
+
+def _failure_text(record: LogRecord, traceback: Traceback | None) -> str:
+    """A failure's message: the logged text and the exception chain."""
+    parts = [remove_traceback(record.message)]
+    if traceback is not None:
+        parts += [f"{e.type}: {e.message}" for e in traceback.chain]
+    if record.exception:
+        parts.append(record.exception)
+    return "\n".join(part for part in parts if part)
+
+
+def _failure_rule(record: LogRecord, traceback: Traceback | None) -> Rule:
+    """The rule for a failure, by its text and its exception types, the first exception first."""
+    names = [e.type for e in traceback.chain] if traceback is not None else []
+    if record.exception:
+        names.append(record.exception.split(":", 1)[0])
+    return classify(" ".join(names), _failure_text(record, traceback))
+
+
+def is_failure(record: LogRecord) -> bool:
+    """Whether an error record tells of a failure.
+
+    The scan server also logs an error when a scan was stopped on request.
+    """
+    if not STOP_RE.search(f"{record.message}\n{record.exception or ''}"):
+        return True
+    return _failure_rule(record, parse_traceback(record.message)).severity != "info"
 
 
 def _signature(record: LogRecord, traceback: Traceback | None) -> tuple[tuple[Any, ...], str, str]:
@@ -617,9 +626,8 @@ def find_incidents(  # pylint: disable=too-many-locals
     ordered = sorted(incidents.values(), key=lambda i: i.positions[0])
     for number, incident in enumerate(ordered, start=1):
         incident.ref = f"I{number}"
-        text = incident.text()
-        incident.rule = classify(incident.types(), text)
-        names = devices_named(text)
+        incident.rule = _failure_rule(incident.last, incident.traceback)
+        names = devices_named(_failure_text(incident.last, incident.traceback))
         if incident.alarm_device:
             names = [incident.alarm_device] + [n for n in names if n != incident.alarm_device]
         incident.devices = names

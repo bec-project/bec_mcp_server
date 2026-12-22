@@ -35,6 +35,7 @@ from bec_mcp_server.tools import READ_ONLY_TOOL, BecCall, Finding, logs, queue_s
 from bec_mcp_server.tools import diagnose_rules as rules
 from bec_mcp_server.tools import diagnose_state as state
 from bec_mcp_server.tools.devices import resolve_device
+from bec_mcp_server.tools.log_analysis import is_failure
 
 logger = logging.getLogger(__name__)
 
@@ -247,7 +248,7 @@ def logs_and_alarms_from(
     """Split the log stream into plain records and the alarms ``raise_alarm`` logged.
 
     Clients echo the alarms they receive; the raiser's own line already counts them, so echoes
-    are dropped.
+    are dropped. So are errors that only say that a scan was stopped on request.
     """
     records: list[state.LogRecord] = []
     alarms: list[state.AlarmRecord] = []
@@ -257,6 +258,8 @@ def logs_and_alarms_from(
             continue
         alarm = logs.parse_alarm_line(record.message)
         if alarm is None:
+            if record.level_no >= rules.ERROR_LEVEL and not is_failure(record):
+                continue
             records.append(
                 state.LogRecord(
                     record.level, record.level_no, record.message, record.service, record.timestamp

@@ -16,6 +16,9 @@ from typing import Any, Literal
 
 Target = Literal["device", "services", "range"]
 
+#: the exceptions a scan ends with when it is stopped on request
+STOP_RE = re.compile(r"\b(?:UserScanInterruption|ScanAbortion|KeyboardInterrupt)\b")
+
 
 @dataclass(frozen=True)
 class Rule:
@@ -149,7 +152,7 @@ RULES: tuple[Rule, ...] = (
     ),
     _rule(
         "scan_aborted",
-        r"^(?:[\w.]*\b(?:UserScanInterruption|ScanAbortion|KeyboardInterrupt)(?: |$))+$",
+        rf"^(?:[\w.]*{STOP_RE.pattern}(?: |$))+$",
         "the scan was stopped by a user, or because of an alarm",
         "nothing to fix unless nobody meant to stop it; an alarm is a problem of its own in "
         "this list",
