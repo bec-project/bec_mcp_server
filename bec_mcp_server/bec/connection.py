@@ -394,6 +394,7 @@ class BecConnection:
             self._record_error_locked(message)
             if generation == self._generation and self._client is not None:
                 self._restart_reason = f"Redis failure: {message}"
+        logger.warning("BEC is unreachable: %s", message)
 
     def _record_error_locked(self, message: str) -> None:
         self._last_error = message
@@ -425,6 +426,7 @@ class BecConnection:
     def _fail(self, message: str) -> BecUnavailableError:
         with self._state_lock:
             self._record_error_locked(message)
+        logger.warning("BEC is unreachable: %s", message)
         return BecUnavailableError(message)
 
     def _check_started(self, client: Any) -> str | None:

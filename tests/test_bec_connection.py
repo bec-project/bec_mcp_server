@@ -111,6 +111,16 @@ def test_refused_login_points_at_the_acl_file(make_connection):
         connection.connect()
 
 
+def test_an_outage_is_logged_for_the_operator(make_connection, caplog):
+    with pytest.raises(BecUnavailableError):
+        make_connection(swallow_failure=True).connect()
+    assert "BEC is unreachable: Could not connect to BEC's Redis at localhost:6379" in caplog.text
+
+    with pytest.raises(BecUnavailableError), make_connection().use():
+        raise redis.exceptions.ConnectionError("connection reset")
+    assert "BEC is unreachable: Lost the connection to BEC's Redis at localhost" in caplog.text
+
+
 def test_a_refused_key_at_start_points_at_an_empty_redis_or_the_acl_rules(make_connection):
     # the first BEC client on an empty Redis writes defaults such as the interlock setting, which
     # the server's read-only account may not do
