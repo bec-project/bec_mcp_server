@@ -84,6 +84,15 @@ def test_range_between_ids_reads_forward_from_start():
 
     assert [r["id"] for r in out["data"]["records"]] == [10, 11, 12, 13, 14]
     assert out["data"]["selection"]["more_after"] == 76 + 10
+    assert out["truncated"] is True
+
+
+def test_only_a_range_that_was_cut_short_is_truncated():
+    records = fill(100)
+    whole = la.log_range(records, la.range_request(start=10, end=14, limit=5), cached(records))
+    newest = la.log_range(records, la.range_request(limit=5), cached(records))
+    assert whole["truncated"] is False
+    assert newest["truncated"] is False
 
 
 def test_range_up_to_an_end_id_shows_the_records_before_it():

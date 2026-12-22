@@ -304,8 +304,9 @@ def _index_of(records: list[LogRecord], record_id: int) -> int:
 
 def _select(  # pylint: disable=too-many-locals
     records: list[LogRecord], request: RangeRequest
-) -> tuple[list[LogRecord], int, int]:
-    """The records in the range, plus how many matching records lie before and after it."""
+) -> tuple[list[LogRecord], int, int, bool]:
+    """The records in the range, how many matching records lie before and after it, and whether
+    ``limit`` cut a range the caller gave."""
     mode = request.mode
     if mode == "around":
         index = _index_of(records, request.around)
@@ -313,7 +314,7 @@ def _select(  # pylint: disable=too-many-locals
         window = [r for r in records[low:high] if r.id == request.around or request.keep(r)]
         before = sum(1 for r in records[:low] if request.keep(r))
         after = sum(1 for r in records[high:] if request.keep(r))
-        return window, before, after
+        return window, before, after, False
     if mode == "ids":
         if records and records[0].id is None:
             raise ValueError(_NO_IDS)
@@ -339,13 +340,12 @@ def _select(  # pylint: disable=too-many-locals
         outside_before = outside_after = 0
         from_start = False
     if len(inside) <= request.limit:
-        return inside, outside_before, outside_after
+        return inside, outside_before, outside_after, False
+    cut = len(inside) - request.limit
     if from_start:
         # an explicit start reads forward from it
-        cut = len(inside) - request.limit
-        return inside[: request.limit], outside_before, outside_after + cut
-    cut = len(inside) - request.limit
-    return inside[cut:], outside_before + cut, outside_after
+        return inside[: request.limit], outside_before, outside_after + cut, True
+    return inside[cut:], outside_before + cut, outside_after, mode != "newest"
 
 
 def _fit(
@@ -367,7 +367,7 @@ def _fit(
 
 def log_range(records: list[LogRecord], request: RangeRequest, source: LogSource) -> dict[str, Any]:
     """bec_log_range's answer for the records of ``source``."""
-    selected, before, after = _select(records, request)
+    selected, before, after, limited = _select(records, request)
     digests = [record_digest(record) for record in selected]
     anchor = next((i for i, record in enumerate(selected) if record.id == request.around), None)
     digests, cut_before, cut_after = _fit(digests, anchor)
@@ -390,7 +390,7 @@ def log_range(records: list[LogRecord], request: RangeRequest, source: LogSource
         True,
         _range_summary(records, request, digests, with_tb, source),
         data=data,
-        truncated=bool(cut_before or cut_after),
+        truncated=limited or bool(cut_before or cut_after),
     )
 
 
