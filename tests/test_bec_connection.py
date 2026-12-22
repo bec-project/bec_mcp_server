@@ -514,3 +514,7 @@ def test_read_acl_env_file_parses_and_validates(tmp_path):
 
     with pytest.raises(SystemExit, match="could not read ACL env file"):
         read_acl_env_file(str(tmp_path / "missing.env"))
+
+    acl.write_bytes(b"REDIS_USER=mcp_ro\nREDIS_PASSWORD=\xff\n")
+    with pytest.raises(SystemExit, match="could not read ACL env file"):
+        read_acl_env_file(str(acl))

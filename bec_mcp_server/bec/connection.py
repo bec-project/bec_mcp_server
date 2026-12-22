@@ -171,7 +171,7 @@ def read_acl_env_file(path: str) -> tuple[str, str]:
     password: str | None = None
     try:
         lines = Path(path).expanduser().read_text(encoding="utf-8").splitlines()
-    except OSError as exc:
+    except (OSError, UnicodeDecodeError) as exc:
         raise SystemExit(f"could not read ACL env file {path!r}: {exc}") from None
     for line in lines:
         line = line.strip()
