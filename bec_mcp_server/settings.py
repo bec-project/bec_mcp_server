@@ -64,6 +64,10 @@ class Settings:
             )
         if self.mode not in MODE_TIERS:
             raise SystemExit(f"invalid mode {self.mode!r}: use one of {', '.join(MODE_TIERS)}")
+        if not 0 <= self.port <= 65535:
+            raise SystemExit("BEC_MCP_PORT/--port must be between 0 and 65535")
+        if not self.path.startswith("/"):
+            raise SystemExit("BEC_MCP_PATH/--path must start with /")
         if self.tool_timeout <= 0:
             raise SystemExit("BEC_MCP_TOOL_TIMEOUT/--tool-timeout must be greater than 0")
         if self.max_bec_calls < 1:
