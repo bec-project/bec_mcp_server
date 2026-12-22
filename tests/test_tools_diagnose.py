@@ -552,6 +552,17 @@ def test_alarms_name_their_device_and_are_not_log_errors(bec):
     assert sorted(beamline) == ["alarm.major", "alarm.minor"]
 
 
+def test_the_records_a_device_points_to_do_not_point_back(bec):
+    bec.log("Alarm (MAJOR) raised for device 'samx': limit switch hit")
+
+    (about_samx,) = device_diagnose(bec)["data"]["findings"]
+    assert about_samx["next"] == {"tool": "bec_logs", "args": {"text": "samx"}}
+    records = tools.logs.logs(StubConnection(bec), **about_samx["next"]["args"])
+
+    (alarm,) = records["data"]["findings"]
+    assert (alarm["code"], alarm["subject"], alarm["next"]) == ("alarm.major", "samx", None)
+
+
 def test_core_service_down(bec):
     del bec.service_status["DeviceServer"]
 
