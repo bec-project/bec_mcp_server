@@ -9,6 +9,7 @@ import contextlib
 import importlib.util
 import json
 import re
+import shlex
 import socket
 import subprocess
 import sys
@@ -94,6 +95,16 @@ def test_unit_paths_agree_with_the_guide():
         assert f"> {secret}" in guide, f"the guide never creates {secret}"
     assert "/opt/bec-mcp/venv/bin/bec-mcp-server" in unit
     assert "/opt/bec-mcp/venv" in guide
+
+
+def test_the_guide_and_the_aclfile_line_grant_the_same():
+    guide = (DEPLOY / "README.md").read_text(encoding="utf-8").replace("\\\n", " ")
+    template = (DEPLOY / "acl" / "mcp_ro.acl.template").read_text(encoding="utf-8")
+
+    command = re.search(r'ACL SETUSER mcp_ro on "#\$MCP_RO_SHA256" (.+)', guide)[1]
+    line = re.search(r"^user mcp_ro on #<SHA256-OF-PASSWORD> (.+)$", template, flags=re.M)[1]
+
+    assert " ".join(shlex.split(command)) == line
 
 
 @pytest.mark.parametrize("path", JSON_FILES, ids=lambda path: path.name)

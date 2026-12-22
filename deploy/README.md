@@ -45,20 +45,28 @@ so that last limit is what stops the account from submitting a scan or aborting 
 
 ```bash
 read -rs -p 'new mcp_ro password: ' MCP_RO_PW; echo
-redis-cli -h <redis-host> --user <admin> --askpass ACL SETUSER mcp_ro on ">$MCP_RO_PW" \
+MCP_RO_SHA256="$(printf %s "$MCP_RO_PW" | sha256sum | cut -d ' ' -f 1)"
+read -rs -p 'admin password: ' REDISCLI_AUTH; echo
+export REDISCLI_AUTH
+redis-cli -h <redis-host> --user <admin> ACL SETUSER mcp_ro on "#$MCP_RO_SHA256" \
     '%R~info/*' '%R~public/*' '%R~user/*' '%W~user/services/*' '%W~user/log' \
     '&*' +@read +@connection +@pubsub -publish -spublish \
     +keys +set +expire +xadd +multi +exec '+acl|whoami' \
     '(+publish &user/services/*)'
-redis-cli -h <redis-host> --user mcp_ro --pass "$MCP_RO_PW" PING   # PONG
-redis-cli -h <redis-host> --user mcp_ro --pass "$MCP_RO_PW" \
-    PUBLISH user/queue/queue_modification_request x                # NOPERM
+redis-cli -h <redis-host> --user <admin> ACL DRYRUN mcp_ro GET info/devices/config
+redis-cli -h <redis-host> --user <admin> \
+    ACL DRYRUN mcp_ro PUBLISH user/queue/queue_modification_request x
+REDISCLI_AUTH="$MCP_RO_PW" redis-cli -h <redis-host> --user mcp_ro PING
+unset REDISCLI_AUTH
 ```
 
+The two dry runs execute nothing: the first should answer `OK`, and the second that the user has no
+permission to access the channel. `PING` should answer `PONG`.
+
 Then persist it: add the line from [`acl/mcp_ro.acl.template`](acl/mcp_ro.acl.template) to the
-Redis `aclfile`, with the password's SHA-256 (`printf %s "$MCP_RO_PW" | sha256sum`), or run
+Redis `aclfile`, with the password's SHA-256 (`$MCP_RO_SHA256`), or run
 `ACL SAVE` if Redis already loads its users from an `aclfile`. After the server's first start in
-step 4, `redis-cli ACL LOG` should list nothing for `mcp_ro` except that refused `PUBLISH`.
+step 4, `redis-cli ACL LOG` should list nothing for `mcp_ro`.
 
 On a development instance without ACLs, skip this step and leave `/etc/bec-mcp/mcp_ro.env` out
 in step 3.
