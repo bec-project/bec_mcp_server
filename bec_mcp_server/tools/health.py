@@ -61,6 +61,19 @@ def server_status(context: ToolContext) -> dict[str, Any]:
                 subject=latest.tool,
             )
         )
+    audit = "off"
+    if context.audit_log is not None:
+        audit = "on" if context.audit_log.enabled else "failed"
+    if audit == "failed":
+        findings.append(
+            Finding(
+                "warning",
+                "audit_log_failed",
+                "The audit log could not be written, so tool calls are not recorded until the "
+                "server restarts",
+                subject="audit log",
+            )
+        )
     transport: dict[str, Any] = {"kind": settings.transport}
     if settings.transport == "streamable-http":
         transport.update(
@@ -84,7 +97,7 @@ def server_status(context: ToolContext) -> dict[str, Any]:
         "pools": pools,
         "calls": {"total": runtime.calls_total, "failed": runtime.calls_failed},
         "recent_failures": [record.describe() for record in failures[:STATUS_FAILURES_SHOWN]],
-        "audit_log": "off" if context.settings.audit_log is None else "on",
+        "audit_log": audit,
     }
     summary = (
         f"MCP server {data['server']['version']} is up ({settings.transport}, {settings.mode} "

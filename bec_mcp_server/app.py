@@ -87,7 +87,9 @@ def build_app(
         log_level=settings.log_level,
         middleware=[AuditMiddleware(runtime, audit_log, transport=settings.transport)],
     )
-    context = ToolContext(settings=settings, runtime=runtime, connection=connection)
+    context = ToolContext(
+        settings=settings, runtime=runtime, connection=connection, audit_log=audit_log
+    )
     # mcp_status is about the server itself: every mode has it, with or without BEC
     health.register(server, context)
     if connection is not None:

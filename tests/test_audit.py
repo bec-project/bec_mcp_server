@@ -111,7 +111,12 @@ def test_an_unwritable_log_disables_itself_without_failing_calls(tmp_path, call_
     second = call_tool(app.server, "mcp_status")
 
     assert not first.is_error and not second.is_error
-    assert app.audit_log.enabled is False
+    status = json.loads(second.content[0].text)
+    assert status["data"]["audit_log"] == "failed"
+    assert status["findings"] == [
+        "Warning: The audit log could not be written, so tool calls are not recorded until the "
+        "server restarts."
+    ]
 
 
 def test_log_rotates_at_its_size_limit(tmp_path):
