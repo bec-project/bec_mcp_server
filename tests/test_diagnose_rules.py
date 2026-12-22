@@ -87,6 +87,19 @@ def failed_load_log(name: str = "broken", *, age: float = 120) -> LogRecord:
     )
 
 
+def request_log(rejection: str | None = None, *, age: float = 60) -> LogRecord:
+    """The scan server's decision about a request: it accepts it, or rejects it with a reason."""
+    message = "Appending new scan to queue"
+    if rejection is not None:
+        message = (
+            "Request was rejected: Traceback (most recent call last):\n"
+            '  File "bec_server/scan_server/scan_guard.py", line 72, in _is_valid_scan_request\n'
+            "    self._check_motors_movable(request)\n"
+            f"bec_server.scan_server.scan_guard.ScanRejection: {rejection}\n"
+        )
+    return LogRecord("INFO", 20, message, service="ScanServer", timestamp=NOW - age)
+
+
 def codes(findings) -> list[str]:
     return [finding.code for finding in findings]
 
@@ -96,9 +109,10 @@ def device_codes(snap: Snapshot, name: str = "samx") -> list[str]:
 
 
 def beamline_findings(snap: Snapshot) -> list:
-    """bec_diagnose's own findings: the devices overview, log errors and unreadable sources."""
+    """bec_diagnose's own findings: devices, rejected requests, log errors, unreadable sources."""
     return (
         diag.device_overview_findings(snap)
+        + diag.request_findings(snap)
         + diag.log_findings(snap)
         + diag.unavailable_findings(snap)
     )
@@ -167,7 +181,10 @@ RULE_CASES = {
     "devices.disabled": lambda: beamline_codes(snapshot(motor(enabled=False))),
     "devices.outside_limits": lambda: beamline_codes(snapshot(motor(readback=-11.0))),
     "devices.moving_without_scan": lambda: beamline_codes(snapshot(motor(moving=True))),
-    # logs and unreadable sources
+    # requests, logs and unreadable sources
+    "queue.request_rejected": lambda: beamline_codes(
+        snapshot(logs=[request_log("Unknown scan type my_scan.")])
+    ),
     "logs.errors": lambda: beamline_codes(
         snapshot(logs=[LogRecord("ERROR", 40, "file write failed", "FileWriter", NOW - 5)])
     ),
@@ -179,7 +196,7 @@ RULE_CASES = {
 
 def _codes_in_module() -> set[str]:
     source = Path(diag.__file__).read_text(encoding="utf-8")
-    return set(re.findall(r'"((?:devices?|logs|diagnose)\.[a-z_]+)"', source))
+    return set(re.findall(r'"((?:devices?|queue|logs|diagnose)\.[a-z_]+)"', source))
 
 
 def test_every_rule_in_the_module_has_a_triggering_case():
@@ -613,6 +630,45 @@ def test_moving_during_a_scan_is_not_a_beamline_finding():
     snap = snapshot(motor(moving=True), queues=[QueueState("primary", "RUNNING", running=True)])
 
     assert beamline_codes(snap) == []
+
+
+# ---------------------------------------------------------------------------
+# rejected requests
+# ---------------------------------------------------------------------------
+
+
+def test_a_rejected_request_names_the_reason_and_the_device():
+    snap = snapshot(logs=[request_log(age=900), request_log("Device samy is not enabled.")])
+
+    (finding,) = diag.request_findings(snap)
+
+    assert finding.severity == "warning"
+    assert finding.message == (
+        "The scan server rejected the last request 60 s ago, so it did not run: "
+        '"Device samy is not enabled".'
+    )
+    assert (finding.next_tool, finding.next_args) == (diag.TOOL_DEVICE_DIAGNOSE, {"device": "samy"})
+
+
+def test_a_rejection_without_a_device_points_at_the_log():
+    snap = snapshot(logs=[request_log("Unknown scan type my_scan.")])
+
+    (finding,) = diag.request_findings(snap)
+
+    assert '"Unknown scan type my_scan".' in finding.message
+    assert finding.next_args == {"text": "Request was rejected"}
+
+
+@pytest.mark.parametrize(
+    "logs",
+    [
+        [request_log("Device samy is not enabled."), request_log(age=5)],
+        [request_log("Device samy is not enabled.", age=7200)],
+    ],
+    ids=["a later request was accepted", "outside the window"],
+)
+def test_a_rejection_that_is_history_is_not_reported(logs):
+    assert beamline_codes(snapshot(logs=logs)) == []
 
 
 # ---------------------------------------------------------------------------

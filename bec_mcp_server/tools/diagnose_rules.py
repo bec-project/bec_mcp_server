@@ -66,6 +66,11 @@ _INIT_FAILED_RE = re.compile(r"Failed to initiali[sz]e device:?\s+([A-Za-z_][A-Z
 _LOAD_FAILED_END = ". The config will be reset."
 _LOAD_FAILED_WITHIN_S = 10.0
 
+#: what the scan server logs, at level info, about each request for a scan or a move
+_REQUEST_ACCEPTED = "Appending new scan to queue"
+_REQUEST_REJECTED = "Request was rejected"
+_REJECTED_DEVICE_RE = re.compile(r"\bScanRejection: Device ([A-Za-z_][A-Za-z0-9_]*) is not ")
+
 
 # ---------------------------------------------------------------------------
 # formatting helpers
@@ -638,6 +643,32 @@ def device_overview_findings(snapshot: Snapshot) -> list[Finding]:
                 )
             )
     return findings
+
+
+def request_findings(snapshot: Snapshot) -> list[Finding]:
+    """The last request for a scan or a move, if the scan server rejected it.
+
+    Such a request never reaches the queue and raises no alarm; only the log tells of it.
+    """
+    for record in reversed(snapshot.logs or []):
+        message = record.message or ""
+        if message.startswith(_REQUEST_ACCEPTED) or not _recent(record.timestamp, snapshot):
+            break
+        if not message.startswith(_REQUEST_REJECTED):
+            continue
+        when = f" {_ago(snapshot.now - record.timestamp)} ago" if record.timestamp else ""
+        reason = _failure_reason(message).rpartition("ScanRejection: ")[2]
+        text = (
+            f"The scan server rejected the last request{when}, so it did not run: "
+            f"{_quote(reason.rstrip('.'))}."
+        )
+        code = "queue.request_rejected"
+        device = _REJECTED_DEVICE_RE.search(message)
+        if device:
+            args = {"device": device.group(1)}
+            return [Finding("warning", code, text, "queue", TOOL_DEVICE_DIAGNOSE, args)]
+        return [Finding("warning", code, text, "queue", TOOL_LOGS, {"text": _REQUEST_REJECTED})]
+    return []
 
 
 def log_findings(snapshot: Snapshot) -> list[Finding]:

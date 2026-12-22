@@ -3,11 +3,12 @@
 bec_diagnose answers "what is wrong?" in one call. It merges the findings of the tools that own
 each area (bec_status for services, bec_queue and bec_beamline_states, bec_scan_history and the
 alarms of bec_logs) with the rules in ``diagnose_rules`` for what no other tool reports: the
-devices across the beamline and recent log errors. Findings come back ordered by severity, then
-area, each naming the tool to call next.
+devices across the beamline, a rejected scan request and recent log errors. Findings come back
+ordered by severity, then area, each naming the tool to call next.
 
-bec_device_diagnose runs the per-device rules: disabled, failed initialization, moving, stale or
-missing readback, outside its limits, config resets, and errors or alarms naming the device.
+bec_device_diagnose runs the per-device rules: disabled, failed initialization, moving, a failed
+move, stale or missing readback, outside its limits, config resets, and errors or alarms naming
+the device.
 
 Everything is read from cache through the server's one BECClient: readbacks, limits and moving
 status are what the device server last published. A source that cannot be read becomes a
@@ -411,6 +412,7 @@ def diagnose(
         entries = rules.tool_entries("services", services)
         entries += rules.finding_entries(rules.device_overview_findings(snapshot))
         entries += _section("queue", lambda: queue_states.queue_digest(client, QUEUE_HISTORY_DEPTH))
+        entries += rules.finding_entries(rules.request_findings(snapshot))
         entries += _section("states", lambda: queue_states.beamline_states_digest(client))
         entries += _section("scans", lambda: scans.scan_history_digest(client, SCAN_HISTORY_DEPTH))
         entries += rules.finding_entries(rules.log_findings(snapshot))

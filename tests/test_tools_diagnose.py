@@ -509,6 +509,23 @@ def test_log_errors_are_counted_per_service_and_device(bec):
     assert codes(samx) == ["device.log_errors"]
 
 
+def test_a_rejected_scan_request_is_reported(bec):
+    # the request never reaches the queue, and BEC raises no alarm for it
+    bec.log("Appending new scan to queue", level="INFO", service="ScanServer", age=60)
+    bec.log(
+        "Request was rejected: Traceback (most recent call last):\n"
+        '  File "scan_guard.py", line 72, in _is_valid_scan_request\n'
+        "bec_server.scan_server.scan_guard.ScanRejection: Device samy is not enabled.\n",
+        level="INFO",
+        service="ScanServer",
+    )
+
+    result = diagnose(bec)
+
+    assert codes(result) == ["queue.request_rejected"]
+    assert 'Next: bec_device_diagnose(device="samy")' in result["findings"][0]
+
+
 def test_window_minutes_widens_the_log_window(bec):
     bec.log("old failure about samx", service="ScanServer", age=7200)
 
