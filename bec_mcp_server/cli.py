@@ -183,19 +183,21 @@ def main(argv: list[str] | None = None) -> None:
     # default handler the process would die there without closing the BEC connection
     signal.signal(signal.SIGTERM, signal.default_int_handler)
     app = build_app(settings)
+    status = 1
     try:
         run(app)
+        status = 0
     except KeyboardInterrupt:
-        pass
+        status = 0
     finally:
         # BEC connector threads are not daemons: without an explicit shutdown the process would
         # not exit after stdio EOF or SIGINT
         app.close()
-    _exit_if_stuck()
+        _exit_if_stuck(status)
 
 
-def _exit_if_stuck(grace: float = EXIT_GRACE_S) -> None:
-    """Exit even if a worker thread is still blocked in a call whose caller gave up.
+def _exit_if_stuck(status: int, grace: float = EXIT_GRACE_S) -> None:
+    """Exit with ``status`` even if a worker thread is still blocked in an abandoned call.
 
     Calls that pass their deadline are abandoned, not killed, and AnyIO's worker threads are
     not daemons, so one call stuck on a wedged Redis would otherwise keep the process alive
@@ -206,9 +208,12 @@ def _exit_if_stuck(grace: float = EXIT_GRACE_S) -> None:
         thread.join(max(0.0, deadline - time.monotonic()))
     stuck = [thread.name for thread in _other_live_threads()]
     if stuck:
-        logger.warning("exiting with threads still blocked: %s", ", ".join(stuck))
+        # os._exit() skips the traceback Python would print for a failed transport
+        logger.warning(
+            "exiting with threads still blocked: %s", ", ".join(stuck), exc_info=status != 0
+        )
         logging.shutdown()
-        os._exit(0)
+        os._exit(status)
 
 
 def _other_live_threads() -> list[threading.Thread]:

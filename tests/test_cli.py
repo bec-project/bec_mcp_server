@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import signal
 import threading
+from functools import partial
 
 import pytest
 
@@ -144,11 +145,11 @@ def test_main_closes_the_app_when_the_transport_ends(monkeypatch):
 
     monkeypatch.setattr(cli, "build_app", lambda settings: _App())
     monkeypatch.setattr(cli, "run", lambda app: events.append("run"))
-    monkeypatch.setattr(cli, "_exit_if_stuck", lambda: events.append("exit-check"))
+    monkeypatch.setattr(cli, "_exit_if_stuck", lambda status: events.append(("exit", status)))
 
     cli.main(["--audit-log", "off"])
 
-    assert events == ["run", "close", "exit-check"]
+    assert events == ["run", "close", ("exit", 0)]
 
 
 @pytest.mark.parametrize("error", [KeyboardInterrupt, RuntimeError])
@@ -164,7 +165,7 @@ def test_main_closes_the_app_when_the_transport_fails(monkeypatch, error):
 
     monkeypatch.setattr(cli, "build_app", lambda settings: _App())
     monkeypatch.setattr(cli, "run", failing_run)
-    monkeypatch.setattr(cli, "_exit_if_stuck", lambda: None)
+    monkeypatch.setattr(cli, "_exit_if_stuck", lambda status: None)
 
     if error is KeyboardInterrupt:
         cli.main(["--audit-log", "off"])
@@ -180,7 +181,7 @@ def test_exit_check_waits_for_finishing_threads(monkeypatch):
     worker = threading.Thread(target=threading.Event().wait, args=(0.1,))
     worker.start()
 
-    cli._exit_if_stuck(grace=2)
+    cli._exit_if_stuck(0, grace=2)
 
     assert not worker.is_alive()
     assert exits == []
@@ -194,12 +195,43 @@ def test_exit_check_exits_when_a_thread_stays_blocked(monkeypatch):
     worker = threading.Thread(target=release.wait, args=(5,), name="stuck-bec-call")
     worker.start()
     try:
-        cli._exit_if_stuck(grace=0.1)
+        cli._exit_if_stuck(0, grace=0.1)
     finally:
         release.set()
         worker.join()
 
     assert exits == [0]
+
+
+def test_a_failed_transport_does_not_wait_for_a_blocked_call(monkeypatch, caplog):
+    # a killed stdio client leaves a broken pipe, possibly while a call still hangs
+    exits = []
+    release = threading.Event()
+    worker = threading.Thread(target=release.wait, args=(5,), name="stuck-bec-call")
+
+    class _App:
+        def close(self):
+            pass
+
+    def failing_run(app):
+        worker.start()
+        raise BrokenPipeError("the client is gone")
+
+    monkeypatch.setattr(cli.os, "_exit", exits.append)
+    monkeypatch.setattr(cli.logging, "shutdown", lambda: None)
+    monkeypatch.setattr(cli, "_exit_if_stuck", partial(cli._exit_if_stuck, grace=0.1))
+    monkeypatch.setattr(cli, "build_app", lambda settings, **kwargs: _App())
+    monkeypatch.setattr(cli, "run", failing_run)
+    try:
+        with pytest.raises(BrokenPipeError):
+            cli.main(["--audit-log", "off"])
+    finally:
+        release.set()
+        worker.join()
+
+    assert exits == [1]
+    assert "stuck-bec-call" in caplog.text
+    assert "the client is gone" in caplog.text
 
 
 def test_sigterm_takes_the_ctrl_c_path(monkeypatch):
@@ -214,7 +246,7 @@ def test_sigterm_takes_the_ctrl_c_path(monkeypatch):
 
     monkeypatch.setattr(cli, "build_app", lambda settings: _App())
     monkeypatch.setattr(cli, "run", run_until_terminated)
-    monkeypatch.setattr(cli, "_exit_if_stuck", lambda: None)
+    monkeypatch.setattr(cli, "_exit_if_stuck", lambda status: None)
 
     cli.main(["--audit-log", "off"])
 
