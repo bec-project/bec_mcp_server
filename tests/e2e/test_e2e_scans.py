@@ -9,9 +9,6 @@ device config first, so the examples have real motors to use.
 from __future__ import annotations
 
 import json
-import subprocess
-import sys
-import textwrap
 import time
 from types import SimpleNamespace
 
@@ -25,37 +22,11 @@ from bec_mcp_server.tools import scans as scan_tools
 #: the device server needs a while to build and publish the simulated devices
 DEVICES_WAIT_S = 120
 
-_LOAD_CONFIG = textwrap.dedent("""
-    import sys
-    from bec_lib.client import BECClient
-    from bec_lib.redis_connector import RedisConnector
-    from bec_lib.service_config import ServiceConfig
-
-    client = BECClient(ServiceConfig(sys.argv[1]), RedisConnector, forced=True, wait_for_server=True)
-    client.start()
-    try:
-        client.config.update_session_with_file(sys.argv[2], force=True)
-    finally:
-        client.shutdown()
-    """)
-
 
 @pytest.fixture
-def connection(
-    request, bec_servers, bec_services_config_file_path, bec_test_config_file_path, tmp_path
-):
+def connection(request, bec_servers, bec_services_config_file_path, load_test_config, tmp_path):
     if request.config.getoption("--start-servers", default=False):
-        subprocess.run(
-            [
-                sys.executable,
-                "-c",
-                _LOAD_CONFIG,
-                str(bec_services_config_file_path),
-                str(bec_test_config_file_path),
-            ],
-            check=True,
-            timeout=DEVICES_WAIT_S,
-        )
+        load_test_config()
     connection = BecConnection(
         BecConnectionConfig(
             service_config_path=str(bec_services_config_file_path), log_dir=str(tmp_path / "logs")
