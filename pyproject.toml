@@ -57,7 +57,7 @@ line-length = 100
 skip-magic-trailing-comma = true
 
 [tool.ruff.lint]
-select = ["I"]
+select = ["E9", "F", "I"]
 
 [tool.ruff.lint.isort]
 split-on-trailing-comma = false
