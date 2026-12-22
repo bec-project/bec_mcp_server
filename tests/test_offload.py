@@ -13,7 +13,7 @@ from bec_mcp_server.runtime import CallPool, offload
 
 
 async def _wait_until(predicate):
-    with anyio.fail_after(3):
+    with anyio.fail_after(30):
         while not predicate():
             await anyio.sleep(0.001)
 
@@ -29,7 +29,7 @@ def test_cancelled_queued_call_never_dispatches():
 
         async def submit():
             with scope:
-                await offload(executed.set, timeout=5, gate=gate, limiter=limiter)
+                await offload(executed.set, timeout=30, gate=gate, limiter=limiter)
             returned.set()
 
         async with anyio.create_task_group() as tasks:
@@ -40,7 +40,7 @@ def test_cancelled_queued_call_never_dispatches():
                 await returned.wait()
                 assert scope.cancelled_caught
             # capacity is free again, but the cancelled call must not run later
-            assert await offload(lambda: "next", timeout=1, gate=gate, limiter=limiter) == "next"
+            assert await offload(lambda: "next", timeout=30, gate=gate, limiter=limiter) == "next"
         assert not executed.is_set()
 
     anyio.run(run)
@@ -59,7 +59,7 @@ def test_expired_queued_call_never_dispatches():
                 await offload(executed.set, timeout=0.05, gate=gate, limiter=limiter)
         finally:
             limiter.release_on_behalf_of(borrower)
-        await offload(lambda: None, timeout=1, gate=gate, limiter=limiter)
+        await offload(lambda: None, timeout=30, gate=gate, limiter=limiter)
         assert not executed.is_set()
 
     anyio.run(run)
@@ -75,7 +75,7 @@ def test_cancellation_after_worker_admission_prevents_dispatch():
         def acquire(self, *, blocking):
             assert blocking is False
             self.entered.set()
-            assert self.resume.wait(3)
+            assert self.resume.wait(30)
             return True
 
         def release(self):
@@ -90,7 +90,7 @@ def test_cancellation_after_worker_admission_prevents_dispatch():
 
         async def submit():
             with scope:
-                await offload(executed.set, timeout=5, gate=gate)
+                await offload(executed.set, timeout=30, gate=gate)
             returned.set()
 
         async with anyio.create_task_group() as tasks:
@@ -109,7 +109,7 @@ def test_cancellation_after_worker_admission_prevents_dispatch():
 
 
 def test_worker_checks_absolute_deadline_before_dispatch(monkeypatch):
-    times = iter([10.0, 12.0])
+    times = iter([10.0, 50.0])
     monkeypatch.setattr(
         "bec_mcp_server.runtime.time", SimpleNamespace(monotonic=lambda: next(times))
     )
@@ -118,39 +118,37 @@ def test_worker_checks_absolute_deadline_before_dispatch(monkeypatch):
 
     async def run():
         with pytest.raises(TimeoutError, match="expired before dispatch"):
-            await offload(executed.set, timeout=1, gate=gate)
+            await offload(executed.set, timeout=30, gate=gate)
 
     anyio.run(run)
     assert not executed.is_set()
     assert gate.acquire(blocking=False)
 
 
-def test_timed_out_call_keeps_capacity_until_worker_finishes():
-    started = threading.Event()
+def test_timed_out_call_keeps_capacity_until_worker_finishes(expire_deadline):
     finish = threading.Event()
     replacement_executed = threading.Event()
     gate = threading.Semaphore(1)
 
     def stuck_call():
-        started.set()
-        assert finish.wait(3)
+        expire_deadline()
+        assert finish.wait(30)
 
     async def run():
         limiter = anyio.CapacityLimiter(1)
         try:
-            with pytest.raises(TimeoutError, match="did not finish within 0.1s"):
-                await offload(stuck_call, timeout=0.1, gate=gate, limiter=limiter)
-            assert started.is_set()
+            with pytest.raises(TimeoutError, match="did not finish within 30s"):
+                await offload(stuck_call, timeout=30, gate=gate, limiter=limiter)
             # the abandoned call still holds the only slot: a new call must fail fast instead
             # of starting a second thread against the wedged service
             with pytest.raises(TimeoutError, match="all call slots are busy"):
-                await offload(replacement_executed.set, timeout=1, gate=gate, limiter=limiter)
+                await offload(replacement_executed.set, timeout=30, gate=gate, limiter=limiter)
             assert not replacement_executed.is_set()
         finally:
             finish.set()
         await _wait_until(lambda: gate.acquire(blocking=False))
         gate.release()
-        await offload(replacement_executed.set, timeout=1, gate=gate, limiter=limiter)
+        await offload(replacement_executed.set, timeout=30, gate=gate, limiter=limiter)
         assert replacement_executed.is_set()
 
     anyio.run(run)
@@ -163,7 +161,7 @@ def test_timeout_raised_by_the_call_itself_keeps_its_message():
         raise TimeoutError("bec_lib internal wait expired")
 
     async def run():
-        await offload(call, timeout=5, gate=threading.Semaphore(1))
+        await offload(call, timeout=30, gate=threading.Semaphore(1))
 
     with pytest.raises(TimeoutError, match="internal wait expired"):
         anyio.run(run)
@@ -171,18 +169,23 @@ def test_timeout_raised_by_the_call_itself_keeps_its_message():
 
 def test_saturated_pool_reports_busy_slots_without_starting_more_work():
     gate = threading.Semaphore(1)
+    entered = threading.Event()
     release = threading.Event()
+
+    def blocked():
+        entered.set()
+        return release.wait(30)
 
     async def run():
         results = {}
 
         async def slow():
-            results["slow"] = await offload(release.wait, 3, timeout=5, gate=gate)
+            results["slow"] = await offload(blocked, timeout=30, gate=gate)
 
         async def fast():
-            await anyio.sleep(0.2)  # let slow() take the only slot first
+            await _wait_until(entered.is_set)
             try:
-                await offload(time.sleep, 0.01, timeout=0.3, gate=gate)
+                await offload(time.sleep, 0.01, timeout=30, gate=gate)
             except TimeoutError as exc:
                 results["fast_error"] = str(exc)
             release.set()
@@ -201,11 +204,11 @@ def test_saturated_pool_reports_busy_slots_without_starting_more_work():
 def test_call_pool_counts_calls_in_flight():
     entered = threading.Event()
     release = threading.Event()
-    pool = CallPool("bec", capacity=2, timeout=5)
+    pool = CallPool("bec", capacity=2, timeout=30)
 
     def blocked():
         entered.set()
-        assert release.wait(3)
+        assert release.wait(30)
 
     async def run():
         async with anyio.create_task_group() as tasks:

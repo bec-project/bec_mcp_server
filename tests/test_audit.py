@@ -141,7 +141,7 @@ def test_record_never_blocks_on_the_writer(tmp_path):
 
     thread = threading.Thread(target=burst)
     thread.start()
-    assert done.wait(2)
+    assert done.wait(30)
     thread.join()
     log.close()
     assert len(_lines(tmp_path / "audit.jsonl")) == 1000

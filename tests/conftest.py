@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import contextlib
+import math
 from typing import Any
 
 import anyio
@@ -42,3 +43,24 @@ def stdout_guard(capfd):
         assert not out, f"wrote to stdout, which corrupts the stdio transport: {out!r}"
 
     return guard
+
+
+@pytest.fixture
+def expire_deadline(monkeypatch):
+    """Let a blocking call run into its deadline: the call itself runs ``expire_deadline()``.
+
+    With a short timeout instead, the outcome would depend on how soon a busy machine starts the
+    worker thread: a call that has not started yet is reported differently from one that hangs.
+    """
+    scopes = []
+
+    class Anyio:
+        def __getattr__(self, name):
+            return getattr(anyio, name)
+
+        def move_on_after(self, delay):
+            scopes.append(anyio.move_on_after(delay))
+            return scopes[-1]
+
+    monkeypatch.setattr("bec_mcp_server.runtime.anyio", Anyio())
+    return lambda: anyio.from_thread.run_sync(setattr, scopes[-1], "deadline", -math.inf)

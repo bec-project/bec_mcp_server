@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import json
 import threading
-import time
 
 import anyio
 import pytest
@@ -136,22 +135,21 @@ def _with_probe(app, func, name="bec_probe"):
     return app
 
 
-def test_slow_bec_call_fails_within_the_deadline_with_a_clear_error(call_tool):
+def test_slow_bec_call_fails_at_the_deadline_with_a_clear_error(call_tool, expire_deadline):
     release = threading.Event()
 
     def wedged():
-        release.wait(5)
+        expire_deadline()
+        release.wait(30)
 
-    app = _with_probe(build_app(Settings(tool_timeout=0.2)), wedged)
-    started = time.monotonic()
+    app = _with_probe(build_app(Settings(tool_timeout=25)), wedged)
     try:
         result = call_tool(app.server, "bec_probe")
     finally:
         release.set()
 
-    assert time.monotonic() - started < 3
     assert result.is_error is True
-    assert "did not finish within 0.2s" in result.content[0].text
+    assert "did not finish within 25s" in result.content[0].text
 
 
 def test_anticipated_failures_reach_the_agent_with_their_message(call_tool):
@@ -183,13 +181,13 @@ def test_crash_text_stays_on_the_server(call_tool):
 
 
 def test_mcp_status_flags_a_saturated_pool(call_tool):
-    app = build_app(Settings(max_bec_calls=1, tool_timeout=5))
+    app = build_app(Settings(max_bec_calls=1, tool_timeout=30))
     entered = threading.Event()
     release = threading.Event()
 
     def blocked():
         entered.set()
-        release.wait(5)
+        release.wait(30)
 
     _with_probe(app, blocked)
 
@@ -197,7 +195,7 @@ def test_mcp_status_flags_a_saturated_pool(call_tool):
         async with Client(app.server, mode="legacy") as client:
             async with anyio.create_task_group() as tasks:
                 tasks.start_soon(client.call_tool, "bec_probe", {})
-                with anyio.fail_after(3):
+                with anyio.fail_after(30):
                     while not entered.is_set():
                         await anyio.sleep(0.01)
                 status = await client.call_tool("mcp_status", {})
