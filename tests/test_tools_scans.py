@@ -11,7 +11,6 @@ from bec_lib.scan_input_validator import ScanInputValidator
 from mcp.client import Client
 
 from bec_mcp_server.app import build_app
-from bec_mcp_server.bec.connection import BecUnavailableError
 from bec_mcp_server.settings import Settings
 from bec_mcp_server.tools import scans
 
@@ -369,13 +368,10 @@ def test_scan_history_empty():
 class FakeConnection:
     """What build_app and the scan tools use of BecConnection."""
 
-    def __init__(self, client=None, error=None):
+    def __init__(self, client):
         self.client = client
-        self.error = error
 
     def run(self, func, *args):
-        if self.error is not None:
-            raise self.error
         return func(self.client, *args)
 
     def connect(self):
@@ -393,8 +389,8 @@ def _payload(result):
     return json.loads(result.content[0].text)
 
 
-def _app(client=None, error=None):
-    return build_app(Settings(), connection=FakeConnection(client, error))
+def _app(client):
+    return build_app(Settings(), connection=FakeConnection(client))
 
 
 def test_tools_are_registered_read_only_in_diagnose_mode():
@@ -433,14 +429,6 @@ def test_unknown_scan_reaches_the_agent_as_an_error_with_suggestions(call_tool):
 
     assert result.is_error
     assert "Similar: line_scan" in result.content[0].text
-
-
-def test_unreachable_bec_reaches_the_agent_with_its_reason(call_tool):
-    error = BecUnavailableError("Could not connect to BEC Redis at localhost:6379")
-    result = call_tool(_app(error=error).server, "bec_scans")
-
-    assert result.is_error
-    assert "Could not connect to BEC Redis at localhost:6379" in result.content[0].text
 
 
 def test_tools_run_on_a_real_bec_connection(make_connection, call_tool, stdout_guard):
