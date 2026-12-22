@@ -332,6 +332,20 @@ def test_tracebacks_show_first_and_last_line_in_short_detail():
     assert full["source"] == "bec_server.scan_server.scan_worker:run"
 
 
+def test_a_dump_after_the_message_does_not_leave_its_closing_bracket():
+    # the device server appends the failed instruction to the error it reports
+    text = (
+        "LimitError: position=100 not within limits (-50, 50)\n"
+        "The status DeviceStatus from device samx failed during the execution of the following "
+        'instruction:\n{\n  "device": "samx",\n  "action": "set"\n}\n'
+    )
+    out = digest([log(raised_line(Alarms.MAJOR, text, "samx"), level="ERROR")])
+
+    short = "LimitError: position=100 not within limits (-50, 50) … [5 more lines]"
+    assert out["data"]["alarms"][0]["message"] == short
+    assert out["findings"][0].endswith(f'{short}. Next: bec_device_diagnose(device="samx").')
+
+
 def test_message_shape_masks_ids_and_numbers_only():
     shape = message_shape("scan 12 id 3fa85f64-5717-4562-b3fc-2c963f66afa6 at 0xdeadbeef on roi2")
     assert shape == "scan # id <id> at 0x# on roi2"

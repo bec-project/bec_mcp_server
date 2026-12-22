@@ -220,6 +220,9 @@ def condense(text: str, detail: Detail) -> str:
         return ""
     if len(lines) == 1:
         return _clip(lines[0], SHORT_MESSAGE_CHARS)
+    if not any(char.isalnum() for char in lines[-1]):
+        # the bracket that closes a dump says nothing
+        return f"{_clip(lines[0], SHORT_MESSAGE_CHARS)} … [{len(lines) - 1} more lines]"
     half = SHORT_MESSAGE_CHARS // 2
     skipped = f" … [{len(lines) - 2} more lines] … " if len(lines) > 2 else " … "
     return f"{_clip(lines[0], half)}{skipped}{_clip(lines[-1], half)}"
