@@ -72,6 +72,21 @@ def init_log(name: str, *, level: str = "WARNING", age: float = 60) -> LogRecord
     )
 
 
+def failed_load_log(name: str = "broken", *, age: float = 120) -> LogRecord:
+    """The device server could not create a device, so it dropped the whole config."""
+    return LogRecord(
+        "ERROR",
+        40,
+        f"Failed to initialize device: {name}: Traceback (most recent call last):\n"
+        '  File "bec_server/device_server/devices/devicemanager.py", line 199, in _load_session\n'
+        '    dev_cls = self._get_device_class(dev.get("deviceClass"))\n'
+        "AttributeError: module 'ophyd_devices' has no attribute 'SimCam'\n"
+        ". The config will be reset.",
+        service="DeviceServer",
+        timestamp=NOW - age,
+    )
+
+
 def codes(findings) -> list[str]:
     return [finding.code for finding in findings]
 
@@ -275,6 +290,17 @@ def test_init_failure_of_a_device_enabled_since_does_not_count():
     snap = snapshot(motor(enabled=True), logs=[init_log("samx")])
 
     assert "device.init_failed" not in device_codes(snap)
+
+
+def test_init_failure_of_a_device_no_longer_in_the_config_does_not_count():
+    assert beamline_codes(snapshot(logs=[init_log("samz")])) == []
+
+
+def test_a_device_that_ended_an_earlier_load_did_not_fail_in_this_one():
+    # disabled in the config that was loaded in the end
+    snap = snapshot(motor(enabled=False), logs=[failed_load_log("samx")])
+
+    assert device_codes(snap)[0] == "device.disabled"
 
 
 def test_init_failure_outside_the_window_does_not_count():
@@ -492,6 +518,51 @@ def test_no_devices_loaded_mentions_the_reset():
 
     assert codes(findings) == ["devices.none_loaded"]
     assert "The device config was reset 60 s ago" in findings[0].message
+
+
+def test_a_config_that_cannot_be_loaded_is_reported_once_with_its_reason():
+    resets = [ConfigReset(NOW - 119.9, ("broken", "samx"))]
+    logs = [failed_load_log(age=1800), failed_load_log(age=120)]
+    snap = snapshot(device_names=[], devices={}, config_resets=resets, logs=logs)
+
+    (finding,) = beamline_findings(snap)
+
+    assert (finding.severity, finding.code) == ("error", "devices.none_loaded")
+    assert finding.message == (
+        "No devices are loaded. The device config was reset 2 min ago because loading it failed at "
+        "broken: \"AttributeError: module 'ophyd_devices' has no attribute 'SimCam'\"."
+    )
+
+
+def test_a_failed_load_is_only_a_note_once_a_config_is_loaded():
+    resets = [ConfigReset(NOW - 119.9, ("samx", "samy"))]
+    snap = snapshot(config_resets=resets, logs=[failed_load_log("samx")])
+
+    (finding,) = beamline_findings(snap)
+    (device_finding,) = diag.device_findings(snap, "samx")
+
+    assert (finding.severity, finding.code) == ("info", "devices.config_reset")
+    assert finding.message.endswith("has no attribute 'SimCam'\". A config has been loaded since.")
+    assert (device_finding.severity, device_finding.code) == ("info", "device.config_reset")
+
+
+def test_a_failed_load_may_not_name_a_device():
+    # BEC logs None when it fails before the first device or between two
+    resets = [ConfigReset(NOW - 119.9, ("samx",))]
+    snap = snapshot(config_resets=resets, logs=[failed_load_log("None")])
+
+    (finding,) = beamline_findings(snap)
+
+    assert 'because loading it failed: "AttributeError:' in finding.message
+
+
+def test_a_cancelled_load_is_not_blamed_on_an_earlier_failure():
+    resets = [ConfigReset(NOW - 30, ("samx",))]
+    snap = snapshot(config_resets=resets, logs=[failed_load_log(age=600)])
+
+    (finding,) = beamline_findings(snap)
+
+    assert "which BEC does when loading a config fails or is cancelled" in finding.message
 
 
 def test_finished_loading_is_not_reported():

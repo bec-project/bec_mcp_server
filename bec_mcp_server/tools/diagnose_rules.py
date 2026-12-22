@@ -61,6 +61,11 @@ _WHITESPACE_RE = re.compile(r"\s+")
 #: the device server logs this (as a warning or an error) for every device it disables
 _INIT_FAILED_RE = re.compile(r"Failed to initiali[sz]e device:?\s+([A-Za-z_][A-Za-z0-9_]*)")
 
+#: ends that record when the device could not even be created: the device server then drops the
+#: whole config, within a moment
+_LOAD_FAILED_END = ". The config will be reset."
+_LOAD_FAILED_WITHIN_S = 10.0
+
 
 # ---------------------------------------------------------------------------
 # formatting helpers
@@ -136,11 +141,12 @@ def _recent(timestamp: float | None, snapshot: Snapshot) -> bool:
 
 def _failure_reason(text: str) -> str:
     """The most telling line of an init-failure log: the exception at the end of a traceback."""
-    lines = [line.strip() for line in _ANSI_RE.sub("", text or "").splitlines() if line.strip()]
+    text = (text or "").rstrip().removesuffix(_LOAD_FAILED_END)
+    lines = [line.strip() for line in _ANSI_RE.sub("", text).splitlines() if line.strip()]
     if len(lines) > 1:
         return lines[-1]
-    match = _INIT_FAILED_RE.search(text or "")
-    rest = (text or "")[match.end() :] if match else text or ""
+    match = _INIT_FAILED_RE.search(text)
+    rest = text[match.end() :] if match else text
     return rest.strip(" :") or text
 
 
@@ -171,8 +177,8 @@ def queue_idle(queues: Sequence[QueueState] | None) -> bool | None:
 def init_failures(snapshot: Snapshot) -> dict[str, str | None]:
     """Devices whose initialization failed, mapped to the reason if a log record gives one.
 
-    A failure only counts while the device is not enabled: the device server disables every
-    device it fails to initialize, so an enabled device was reloaded since.
+    A failure only counts while the device is in the config and not enabled: the device server
+    disables every device it fails to initialize, so an enabled device was reloaded since.
     """
     failures: dict[str, str | None] = {}
     progress = snapshot.init_progress
@@ -182,13 +188,18 @@ def init_failures(snapshot: Snapshot) -> dict[str, str | None]:
         if not _recent(record.timestamp, snapshot):
             continue
         match = _INIT_FAILED_RE.search(record.message or "")
-        if match:
+        if match and not _is_failed_load(record):
             failures[match.group(1)] = _failure_reason(record.message)
     return {
         name: reason
         for name, reason in failures.items()
-        if (device := snapshot.devices.get(name)) is None or device.enabled is not True
+        if (snapshot.device_names is None or name in snapshot.device_names)
+        and ((device := snapshot.devices.get(name)) is None or device.enabled is not True)
     }
+
+
+def _is_failed_load(record: LogRecord) -> bool:
+    return (record.message or "").rstrip().endswith(_LOAD_FAILED_END)
 
 
 def _load_in_progress(snapshot: Snapshot) -> InitProgress | None:
@@ -207,10 +218,32 @@ def _recent_resets(snapshot: Snapshot) -> list[ConfigReset]:
     return [reset for reset in snapshot.config_resets if _recent(reset.timestamp, snapshot)]
 
 
+def _failed_load(reset: ConfigReset, snapshot: Snapshot) -> LogRecord | None:
+    """The device server's record of the load that led to ``reset``; a cancelled one has none."""
+    if reset.timestamp is None:
+        return None
+    ages = [
+        (abs(reset.timestamp - record.timestamp), record)
+        for record in snapshot.logs or []
+        if record.timestamp is not None and _is_failed_load(record)
+    ]
+    age, record = min(ages, key=lambda item: item[0], default=(math.inf, None))
+    return record if age < _LOAD_FAILED_WITHIN_S else None
+
+
 def _reset_text(reset: ConfigReset, snapshot: Snapshot) -> str:
     when = (
         f"{_ago(snapshot.now - reset.timestamp)} ago" if reset.timestamp is not None else "recently"
     )
+    record = _failed_load(reset, snapshot)
+    if record is not None:
+        match = _INIT_FAILED_RE.search(record.message)
+        # None stands for a failure that is not about one device
+        device = f" at {match.group(1)}" if match and match.group(1) != "None" else ""
+        return (
+            f"The device config was reset {when} because loading it failed{device}: "
+            f"{_quote(_failure_reason(record.message))}."
+        )
     text = (
         f"The device config was reset {when}, which BEC does when loading a config fails or "
         "is cancelled."
@@ -457,6 +490,7 @@ def _device_alarm_findings(snapshot: Snapshot, name: str) -> list[Finding]:
 def _device_log_findings(
     snapshot: Snapshot, name: str, *, skip_init_failures: bool
 ) -> list[Finding]:
+    resets = _recent_resets(snapshot)
     records = [
         record
         for record in snapshot.logs or []
@@ -464,6 +498,7 @@ def _device_log_findings(
         and _recent(record.timestamp, snapshot)
         and _mentions(record.message, name)
         and not (skip_init_failures and _is_init_failure_of(record, name))
+        and not (resets and _is_failed_load(record))
     ]
     if not records:
         return []
@@ -606,14 +641,16 @@ def device_overview_findings(snapshot: Snapshot) -> list[Finding]:
 
 
 def log_findings(snapshot: Snapshot) -> list[Finding]:
-    """Recent error records; init failures already reported as devices are left out."""
+    """Recent error records; init failures and failed loads already reported are left out."""
     failures = init_failures(snapshot)
+    resets = _recent_resets(snapshot)
     records = [
         record
         for record in snapshot.logs or []
         if record.level_no >= ERROR_LEVEL
         and _recent(record.timestamp, snapshot)
         and not any(_is_init_failure_of(record, name) for name in failures)
+        and not (resets and _is_failed_load(record))
     ]
     if not records:
         return []
