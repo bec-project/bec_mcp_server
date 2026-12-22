@@ -17,6 +17,11 @@ BEC 4 takes scan requests as a PUBLISH on `personal/<user>/queue/queue_request`,
 and halts on `user/queue/queue_modification_request`. With an unrestricted `+publish` on `&*`, the
 account could submit scans as any user or stop the queue.
 
+The first BEC client on an empty Redis writes BEC's default settings, among them the switch of the
+scan interlock (`user/actor/builtin/scan_interlock/config/*`). `mcp_ro` has no right to write
+there, because with it the account could turn the interlock off. On a Redis that BEC has never
+run on, start BEC before the server; until then the server reports that Redis refused it.
+
 ## Creating it
 
 On the deployment's Redis, as an admin account:
