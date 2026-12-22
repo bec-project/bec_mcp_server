@@ -11,7 +11,8 @@ Tools borrow the client for the length of one call::
 
 Inside ``use()`` the thread's stdout goes to stderr, and a Redis failure becomes a
 ``BecUnavailableError`` whose message says what to check. That client is then replaced on the
-next call, because pub/sub updates sent while Redis was away are lost for good.
+next call, because pub/sub updates sent while Redis was away are lost for good. A read that the
+Redis account may not do becomes a ``ConnectionError`` and leaves the client in place.
 """
 
 from __future__ import annotations
@@ -292,10 +293,18 @@ class BecConnection:
         Starts or restarts the client when needed. Raises BecUnavailableError when BEC cannot
         be reached, and turns a Redis failure inside the block into one as well.
         """
+        import redis.exceptions  # pylint: disable=import-outside-toplevel
+
         with stdout_guard.guarded():
             client, generation = self._acquire()
             try:
                 yield client
+            except redis.exceptions.NoPermissionError as exc:
+                raise ConnectionError(
+                    f"BEC's Redis at {self.redis_target} refused a read to the account "
+                    f"{self.config.username or 'default'!r}: {exc}. The account's ACL rules must "
+                    "allow it."
+                ) from exc
             except _redis_failure_types() as exc:
                 message = self._describe_redis_failure(exc)
                 self._mark_broken(generation, message)

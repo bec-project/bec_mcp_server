@@ -168,6 +168,26 @@ def test_broken_client_is_kept_while_redis_is_still_gone(make_connection):
     assert client.shutdown_calls
 
 
+def test_a_refused_key_names_the_account_and_keeps_the_client(make_connection):
+    connection = make_connection(
+        BecConnectionConfig(host="bec-host", username="mcp_ro", password="pw"), username="mcp_ro"
+    )
+
+    with pytest.raises(ConnectionError) as error:
+        with connection.use():
+            raise redis.exceptions.NoPermissionError("Permission denied for endpoint info/devices")
+
+    assert str(error.value) == (
+        "BEC's Redis at bec-host:6379 refused a read to the account 'mcp_ro': Permission denied "
+        "for endpoint info/devices. The account's ACL rules must allow it."
+    )
+    # BEC itself can be reached, and another tool may read other keys
+    assert not isinstance(error.value, BecUnavailableError)
+    connection.connect()
+    assert len(connection.factory.clients) == 1
+    assert connection.state()["state"] == "connected"
+
+
 def test_other_errors_propagate_and_keep_the_client(make_connection):
     connection = make_connection()
 
