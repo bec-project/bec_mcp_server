@@ -31,7 +31,7 @@ from bec_mcp_server.bec.digest import (
     iso_time,
     jsonable,
 )
-from bec_mcp_server.tools import READ_ONLY_TOOL, BecCall, tool_result
+from bec_mcp_server.tools import READ_ONLY_TOOL, BecCall, Finding, tool_result
 
 #: default and maximum page size of bec_devices; beamlines run hundreds of devices
 DEFAULT_DEVICE_LIMIT = 100
@@ -163,6 +163,17 @@ def resolve_device(devices: dict[str, Any], name: str) -> tuple[str | None, str 
     return None, None
 
 
+def _none_loaded(data: dict[str, Any]) -> dict:
+    """The answer of every device tool while BEC has no device config."""
+    finding = Finding(
+        "error",
+        "no_devices_loaded",
+        "BEC has no devices loaded: no device config was loaded yet, or loading one failed",
+        next_tool="bec_device_diagnose",
+    )
+    return tool_result(False, "BEC has no devices loaded.", findings=[finding], data=data)
+
+
 def _not_found(name: str, devices: dict[str, Any]) -> LookupError:
     """The error an unknown device name raises; the runtime hands its text to the agent."""
     close = difflib.get_close_matches(name, sorted(devices), n=5, cutoff=0.6)
@@ -174,10 +185,10 @@ def _not_found(name: str, devices: dict[str, Any]) -> LookupError:
 
 def _no_device(devices: dict[str, Any]) -> dict:
     """The answer to a bare call: which argument is missing and where to find names."""
-    example = min(devices) if devices else "samx"
     return tool_result(
         False,
-        f"Name a device, e.g. device='{example}'; bec_devices lists all {len(devices)} devices.",
+        f"Name a device, e.g. device='{min(devices)}'; bec_devices lists all {len(devices)} "
+        "devices.",
         data={"device_count": len(devices)},
     )
 
@@ -287,6 +298,8 @@ def list_devices(  # pylint: disable=too-many-arguments
         "by_type": dict(sorted(Counter(row["type"] for row in rows).items())),
         "devices": page,
     }
+    if not devices:
+        return _none_loaded(data)
     summary = _list_summary(rows, len(devices), filters, offset, len(page))
     return tool_result(True, summary, data=data, truncated=next_offset is not None)
 
@@ -435,6 +448,8 @@ def device_info(
         dict: The digest; data holds the device fields, signals, user_methods and device_config.
     """
     devices = _snapshot(client)
+    if not devices:
+        return _none_loaded({"device_count": 0})
     if not device:
         return _no_device(devices)
     name, _ = resolve_device(devices, device)
@@ -637,6 +652,8 @@ def device_read(
         dict: The digest; data holds readback, configuration, limits and egu.
     """
     devices = _snapshot(client)
+    if not devices:
+        return _none_loaded({"device_count": 0})
     if not device:
         return _no_device(devices)
     name, rest = resolve_device(devices, device)

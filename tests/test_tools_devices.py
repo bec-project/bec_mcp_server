@@ -462,6 +462,23 @@ def test_a_bare_call_names_the_missing_device_argument(beamline):
         )
 
 
+def test_without_loaded_devices_every_device_tool_says_so():
+    manager = FakeDeviceManager()
+    client = SimpleNamespace(device_manager=manager, connector=manager.connector)
+
+    for answer in (
+        tools.list_devices(client, prefix="sam"),
+        tools.device_read(client, "samx"),
+        tools.device_info(client),
+    ):
+        assert answer["ok"] is False
+        assert answer["summary"] == "BEC has no devices loaded."
+        assert answer["findings"] == [
+            "Error: BEC has no devices loaded: no device config was loaded yet, or loading one "
+            "failed. Next: bec_device_diagnose()."
+        ]
+
+
 def test_device_read_surfaces_redis_errors_instead_of_reporting_no_values(beamline):
     beamline.connector.fail = ConnectionError("Redis went away")
     with pytest.raises(ConnectionError):
