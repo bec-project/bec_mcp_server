@@ -489,7 +489,11 @@ def test_other_tools_findings_are_merged_by_severity_then_area(bec, peers):
     assert result["findings"][1] == ("Warning: The primary queue is paused. Next: bec_queue().")
 
 
-def test_a_failing_tool_makes_the_diagnosis_incomplete_not_failed(bec, peers):
+def _logged_tracebacks(caplog):
+    return [str(record.exc_info[1]) for record in caplog.records if record.exc_info]
+
+
+def test_a_failing_tool_makes_the_diagnosis_incomplete_not_failed(bec, peers, caplog):
     peers.queue = LookupError("queue storage not loaded")
     bec.device_manager.devices["samy"]._config["enabled"] = False
 
@@ -501,9 +505,10 @@ def test_a_failing_tool_makes_the_diagnosis_incomplete_not_failed(bec, peers):
         "Next: mcp_status()."
     )
     assert ("states", (bec,)) in peers.calls
+    assert _logged_tracebacks(caplog) == ["queue storage not loaded"]
 
 
-def test_one_unreadable_source_does_not_hide_the_rest(bec):
+def test_one_unreadable_source_does_not_hide_the_rest(bec, caplog):
     bec.connector.fail[MessageEndpoints.device_config_history().endpoint] = ValueError("bad")
     bec.device_manager.devices["samy"]._config["enabled"] = False
 
@@ -513,9 +518,20 @@ def test_one_unreadable_source_does_not_hide_the_rest(bec):
     assert result["findings"][0] == (
         'Warning: Could not check the device config history: "ValueError: bad". Next: bec_status().'
     )
+    assert _logged_tracebacks(caplog) == ["bad"]
 
 
-def test_unreadable_log_stream_is_reported_once(bec, monkeypatch):
+def test_a_failure_that_hits_every_device_is_logged_with_one_traceback(bec, caplog):
+    for name in ("samx", "samy"):
+        bec.connector.fail[MessageEndpoints.device_readback(name).endpoint] = ValueError("bad")
+
+    diagnose(bec)
+
+    assert _logged_tracebacks(caplog) == ["bad"]
+    assert "device samx" in caplog.text and "device samy" in caplog.text
+
+
+def test_unreadable_log_stream_is_reported_once(bec, monkeypatch, caplog):
     bec.connector.fail[MessageEndpoints.log().endpoint] = ValueError("bad payload")
     monkeypatch.setattr(
         tools.logs, "logs_digest", lambda *args, **kwargs: pytest.fail("bec_logs must not run")
@@ -525,6 +541,7 @@ def test_unreadable_log_stream_is_reported_once(bec, monkeypatch):
 
     assert codes(result) == ["diagnose.incomplete"]
     assert "Could not check the log stream" in result["findings"][0]
+    assert _logged_tracebacks(caplog) == ["bad payload"]
 
 
 def test_redis_failure_inside_a_read_ends_the_call(bec):

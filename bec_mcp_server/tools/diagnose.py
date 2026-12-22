@@ -16,6 +16,7 @@ finding of its own, so one broken read never hides the rest of the diagnosis.
 
 from __future__ import annotations
 
+import logging
 import re
 import time
 from collections.abc import Callable
@@ -32,6 +33,8 @@ from bec_mcp_server.bec.digest import jsonable
 from bec_mcp_server.tools import READ_ONLY_TOOL, BecCall, Finding, logs, queue_states, scans, status
 from bec_mcp_server.tools import diagnose_rules as rules
 from bec_mcp_server.tools import diagnose_state as state
+
+logger = logging.getLogger(__name__)
 
 #: finished scans bec_diagnose checks for ones that did not close cleanly
 SCAN_HISTORY_DEPTH = 5
@@ -252,7 +255,10 @@ def _gather(snapshot: state.Snapshot, source: str, read: Callable[[], T]) -> T |
     except _REDIS_FAILURES:
         raise
     except Exception as exc:  # pylint: disable=broad-except
-        snapshot.unavailable[source] = f"{type(exc).__name__}: {exc}"
+        reason = f"{type(exc).__name__}: {exc}"
+        # one traceback is enough when the same failure hits every device
+        logger.warning("cannot read %s: %s", source, reason, exc_info=not snapshot.unavailable)
+        snapshot.unavailable[source] = reason
         return None
 
 
@@ -337,6 +343,7 @@ def _section(area: str, read: Callable[[], dict[str, Any]]) -> list[rules.Entry]
     except _REDIS_FAILURES:
         raise
     except Exception as exc:  # pylint: disable=broad-except
+        logger.warning("cannot check the %s", area, exc_info=True)
         incomplete = Finding(
             "warning",
             "diagnose.incomplete",
@@ -363,6 +370,7 @@ def _read_log_stream(client: Any) -> tuple[list[Any], str | None]:
     except _REDIS_FAILURES:
         raise
     except Exception as exc:  # pylint: disable=broad-except
+        logger.warning("cannot read the log stream", exc_info=True)
         return [], f"{type(exc).__name__}: {exc}"
 
 
