@@ -15,12 +15,14 @@ The rules only name the usual suspects for a known kind of failure; the agent re
 and draws the conclusion. Everything here is deterministic and read-only.
 """
 
+# pylint: disable=too-many-lines
+
 from __future__ import annotations
 
 import re
 import time
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from datetime import time as day_time
 from typing import Annotated, Any, Literal
 
@@ -166,25 +168,35 @@ def context_digest(record: LogRecord) -> dict[str, Any]:
     }
 
 
-def _parse_time(value: str, name: str) -> float:
-    """ISO 8601 date and time, or a time of day (today, UTC); UTC unless an offset is given."""
+def _parse_time(value: str, name: str, now: float, since: float | None = None) -> float:
+    """ISO 8601 date and time, or a time of day; UTC unless an offset is given.
+
+    A time of day is the last one that has passed, so shortly after midnight 23:50 is
+    yesterday's; with ``since`` it is the first one from that moment on.
+    """
     text = value.strip()
     if text.endswith(("Z", "z")):
         text = f"{text[:-1]}+00:00"
     try:
         moment = datetime.fromisoformat(text)
+        return (moment if moment.tzinfo else moment.replace(tzinfo=timezone.utc)).timestamp()
     except ValueError:
-        try:
-            clock = day_time.fromisoformat(text)
-        except ValueError:
-            raise ValueError(
-                f"{name} must be an ISO 8601 time such as 2026-10-13T16:33:44Z or 16:33:44, "
-                f"got {value!r}."
-            ) from None
-        today = datetime.now(timezone.utc).date()
-        moment = datetime.combine(today, clock, tzinfo=clock.tzinfo or timezone.utc)
-    if moment.tzinfo is None:
-        moment = moment.replace(tzinfo=timezone.utc)
+        pass
+    try:
+        clock = day_time.fromisoformat(text)
+    except ValueError:
+        raise ValueError(
+            f"{name} must be an ISO 8601 time such as 2026-10-13T16:33:44Z or 16:33:44, "
+            f"got {value!r}."
+        ) from None
+    reference = datetime.fromtimestamp(
+        now if since is None else since, tz=clock.tzinfo or timezone.utc
+    )
+    moment = datetime.combine(reference, clock, tzinfo=reference.tzinfo)
+    if since is None and moment > reference:
+        moment -= timedelta(days=1)
+    elif since is not None and moment < reference:
+        moment += timedelta(days=1)
     return moment.timestamp()
 
 
@@ -238,6 +250,7 @@ def range_request(  # pylint: disable=too-many-arguments
     service: str | None = None,
     level: str | None = None,
     limit: int = DEFAULT_RANGE_LIMIT,
+    now: float | None = None,
 ) -> RangeRequest:
     """Check and normalize bec_log_range's arguments before BEC is touched."""
     if level is not None and _lowercase(level) not in LOG_LEVELS:
@@ -245,8 +258,9 @@ def range_request(  # pylint: disable=too-many-arguments
         raise ValueError(f"Unknown level {level!r}; use one of {levels}.")
     if start is not None and end is not None and end < start:
         raise ValueError(f"end ({end}) is before start ({start}); ids grow with time.")
-    since_ts = _parse_time(since, "since") if since else None
-    until_ts = _parse_time(until, "until") if until else None
+    now = time.time() if now is None else now
+    since_ts = _parse_time(since, "since", now) if since else None
+    until_ts = _parse_time(until, "until", now, since_ts) if until else None
     if since_ts is not None and until_ts is not None and until_ts < since_ts:
         raise ValueError("until is before since.")
     return RangeRequest(

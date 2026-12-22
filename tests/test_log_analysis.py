@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from datetime import datetime
 
 import anyio
 import pytest
@@ -97,6 +98,30 @@ def test_range_by_time_accepts_iso_times_in_utc():
     until = la._iso_ms(records[12].timestamp).replace("+00:00", "Z")  # pylint: disable=protected-access
     out = la.log_range(records, la.range_request(since=since, until=until), cached(records))
     assert [r["id"] for r in out["data"]["records"]] == [10, 11, 12, 13]
+
+
+@pytest.mark.parametrize(
+    "now, since, until, expected",
+    [
+        # 23:50 has not come yet at ten past midnight, so it is yesterday's
+        ("2026-10-14T00:10:00", "23:50", "00:05", ("2026-10-13T23:50:00", "2026-10-14T00:05:00")),
+        ("2026-10-14T00:10:00", "23:50", "23:55", ("2026-10-13T23:50:00", "2026-10-13T23:55:00")),
+        ("2026-10-14T14:00:00", "10:00", "23:59", ("2026-10-14T10:00:00", "2026-10-14T23:59:00")),
+        ("2026-10-14T00:10:00", None, "23:55", (None, "2026-10-13T23:55:00")),
+        (
+            "2026-10-14T14:00:00",
+            "2026-10-11T23:50:00Z",
+            "00:05",
+            ("2026-10-11T23:50:00", "2026-10-12T00:05:00"),
+        ),
+    ],
+)
+def test_a_time_of_day_is_the_last_one_that_passed(now, since, until, expected):
+    def epoch(text):
+        return datetime.fromisoformat(f"{text}+00:00").timestamp() if text else None
+
+    request = la.range_request(since=since, until=until, now=epoch(now))
+    assert (request.since, request.until) == tuple(epoch(text) for text in expected)
 
 
 def test_range_without_arguments_shows_the_newest_records():
