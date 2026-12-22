@@ -364,31 +364,37 @@ def _running_findings(running: dict[str, Any] | None) -> list[Finding]:
     return findings
 
 
+def _move_finding(intro: str, failed: dict[str, str], *, completed: bool) -> Finding:
+    """What became of the devices that did not finish the last move."""
+    stopped = {name for name, reason in failed.items() if reason.startswith(DEVICE_STOPPED)}
+    details = [
+        f"{name} was stopped" if name in stopped else f"{name} failed: {reason}"
+        for name, reason in failed.items()
+    ]
+    if len(details) > _MAX_FAILURES_NAMED:
+        details[_MAX_FAILURES_NAMED:] = [
+            f"{len(details) - _MAX_FAILURES_NAMED} more did not finish"
+        ]
+    device = next((name for name in failed if name not in stopped), next(iter(failed)))
+    return Finding(
+        "info" if completed and len(stopped) == len(failed) else "warning",
+        "last_move_failed",
+        f"{intro} {'; '.join(details)}",
+        subject=device,
+        next_tool="bec_device_diagnose",
+        next_args={"device": device},
+    )
+
+
 def _history_findings(past: list[dict[str, Any]]) -> list[Finding]:
     if not past:
         return []
     last = past[0]
+    completed, failed = last["status"] == "COMPLETED", last.get("failed_devices")
+    if completed and not failed:
+        return []
     scans = ", ".join(f"#{number}" for number in last["scan_numbers"]) or "no scan number"
     label = f"The last finished request ({', '.join(last['requests'])}, {scans})"
-    if last["status"] == "COMPLETED":
-        failed = last.get("failed_devices")
-        if not failed:
-            return []
-        stopped = all(reason.startswith(DEVICE_STOPPED) for reason in failed.values())
-        device = next(iter(failed))
-        details = [f"{name} failed: {reason}" for name, reason in failed.items()]
-        if len(details) > _MAX_FAILURES_NAMED:
-            details[_MAX_FAILURES_NAMED:] = [f"{len(details) - _MAX_FAILURES_NAMED} more failed"]
-        return [
-            Finding(
-                "info" if stopped else "warning",
-                "last_move_failed",
-                f"{label} is recorded as COMPLETED, but {'; '.join(details)}",
-                subject=device,
-                next_tool="bec_device_diagnose",
-                next_args={"device": device},
-            )
-        ]
     if last["reason"] in _STOPPED_ON_PURPOSE:
         return [
             Finding(
@@ -398,12 +404,17 @@ def _history_findings(past: list[dict[str, Any]]) -> list[Finding]:
                 subject=last["queue_id"],
             )
         ]
-    reason = f" (reason: {last['reason']})" if last["reason"] else ""
+    ended = f"{label} ended {last['status']}"
+    if last["reason"]:
+        ended += f" (reason: {last['reason']})"
+    if failed:
+        intro = f"{label} is recorded as COMPLETED, but" if completed else f"{ended}:"
+        return [_move_finding(intro, failed, completed=completed)]
     return [
         Finding(
             "warning",
             "last_request_not_completed",
-            f"{label} ended {last['status']}{reason}",
+            ended,
             subject=last["queue_id"],
             next_tool="bec_logs",
         )
@@ -433,8 +444,10 @@ def _queue_summary(
         last = past[0]
         scans = "".join(f" #{number}" for number in last["scan_numbers"])
         text = f"last finished: {', '.join(last['requests'])}{scans} {last['status']}"
-        if last.get("failed_devices"):
-            text += f", but {', '.join(last['failed_devices'])} failed"
+        failed = last.get("failed_devices")
+        if failed and last["status"] == "COMPLETED":
+            who = next(iter(failed)) if len(failed) == 1 else f"{len(failed)} devices"
+            text += f", but {who} did not finish"
         parts.append(text)
     summary = "; ".join(parts) + "."
     return summary[0].upper() + summary[1:]

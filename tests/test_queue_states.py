@@ -125,7 +125,7 @@ def _request_block(scan_type="line_scan", scan_number=12, scan_id="scan-12", **k
         ),
         RID=f"rid-{scan_number}",
         readout_priority={"monitored": ["samx"]},
-        is_scan=scan_type != "mv",
+        is_scan=scan_type not in ("mv", "umv"),
         scan_number=scan_number,
         scan_id=scan_id,
         **kwargs,
@@ -360,7 +360,7 @@ def test_a_move_that_failed_is_reported_although_bec_records_it_as_completed(
     result = queue_digest(make_client())
 
     assert result["ok"] is False
-    assert result["summary"].endswith("last finished: mv COMPLETED, but samx failed.")
+    assert result["summary"].endswith("last finished: mv COMPLETED, but samx did not finish.")
     assert result["findings"] == [
         "Warning: The last finished request (mv, no scan number) is recorded as COMPLETED, but "
         "samx failed: LimitError: position=100 not within limits (-50, 50). "
@@ -382,7 +382,8 @@ def test_only_the_first_failures_of_a_large_move_are_described(connector, make_c
     result = queue_digest(make_client())
 
     assert result["findings"][0].count("TimeoutError") == 3
-    assert "; 5 more failed. Next:" in result["findings"][0]
+    assert "; 5 more did not finish. Next:" in result["findings"][0]
+    assert result["summary"].endswith("last finished: mv COMPLETED, but 8 devices did not finish.")
     assert len(result["data"]["history"][0]["failed_devices"]) == 8
 
 
@@ -396,7 +397,30 @@ def test_a_motor_stopped_on_the_way_is_no_problem(connector, make_client):
     result = queue_digest(make_client())
 
     assert result["ok"] is True
-    assert result["findings"][0].startswith("Info: The last finished request (mv")
+    assert result["findings"] == [
+        "Info: The last finished request (mv, no scan number) is recorded as COMPLETED, but samx "
+        'was stopped. Next: bec_device_diagnose(device="samx").'
+    ]
+
+
+def test_a_move_stopped_by_an_alarm_names_the_device_that_failed(connector, make_client):
+    # umv waits for its motors, so BEC does notice the failure
+    _publish_queue(connector, [])
+    entry = _queue_entry(
+        status="STOPPED", reason="alarm", scan_type="umv", scan_number=None, scan_id=None
+    )
+    _push_history(connector, entry, status="STOPPED")
+    _report_move(connector, "samy", "DeviceStopError: samy was stopped")
+    _report_move(connector, "samx", "LimitError: position=100 not within limits (-50, 50)")
+
+    result = queue_digest(make_client())
+
+    assert result["summary"].endswith("last finished: umv STOPPED.")
+    assert result["findings"] == [
+        "Warning: The last finished request (umv, no scan number) ended STOPPED (reason: alarm): "
+        "samy was stopped; samx failed: LimitError: position=100 not within limits (-50, 50). "
+        'Next: bec_device_diagnose(device="samx").'
+    ]
 
 
 def test_moves_that_arrived_or_are_under_way_need_no_mention(connector, make_client):
