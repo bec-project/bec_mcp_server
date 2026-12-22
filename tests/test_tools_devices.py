@@ -445,7 +445,12 @@ def test_unknown_device_names_raise_with_close_matches(beamline):
         assert {"samx", "samy", "samz"} <= set(message.replace(",", " ").replace(".", " ").split())
         assert message.endswith("Call bec_devices to list all 7 devices.")
 
-    assert tools.device_info(beamline, "SAMX")["data"]["name"] == "samx"
+
+@pytest.mark.parametrize("name", ["SAMX", " samx ", "dev.samx", "dev.samx.velocity"])
+def test_a_device_is_found_by_the_name_an_agent_writes(beamline, name):
+    # BEC code and documentation write dev.samx
+    assert tools.device_info(beamline, name)["data"]["name"] == "samx"
+    assert tools.device_read(beamline, name)["data"]["name"] == "samx"
 
 
 def test_a_bare_call_names_the_missing_device_argument(beamline):

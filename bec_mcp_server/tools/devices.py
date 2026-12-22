@@ -142,9 +142,11 @@ def _device_type(device: Any) -> str:
     return compat.device_info(device).get("device_base_class") or "device"
 
 
-def _resolve(devices: dict[str, Any], name: str) -> tuple[str | None, str | None]:
+def resolve_device(devices: dict[str, Any], name: str) -> tuple[str | None, str | None]:
     """Find a device by exact, case-insensitive or dotted name; return (device, signal path)."""
     name = (name or "").strip()
+    if "dev" not in devices:
+        name = name.removeprefix("dev.")
     folded = {key.casefold(): key for key in devices}
     if name in devices:
         return name, None
@@ -433,7 +435,7 @@ def device_info(
     devices = _snapshot(client)
     if not device:
         return _no_device(devices)
-    name, _ = _resolve(devices, device)
+    name, _ = resolve_device(devices, device)
     if name is None:
         raise _not_found(device, devices)
     obj = devices[name]
@@ -635,7 +637,7 @@ def device_read(
     devices = _snapshot(client)
     if not device:
         return _no_device(devices)
-    name, rest = _resolve(devices, device)
+    name, rest = resolve_device(devices, device)
     if name is None:
         raise _not_found(device, devices)
     obj = devices[name]
