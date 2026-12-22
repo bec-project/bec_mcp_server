@@ -113,6 +113,11 @@ class FakeBEC:
         for name in ("samx", "samy"):
             self.motor(name, 1.0)
         self.device_manager.add(Signal, "bpm4i")
+        self.connector.keys[MessageEndpoints.device_config().endpoint] = (
+            messages.AvailableResourceMessage(
+                resource=[{"name": name} for name in self.device_manager.devices]
+            )
+        )
 
     def _update_queue(self) -> None:
         self.queue.queue_storage.current_scan_queue = {
@@ -349,6 +354,38 @@ def test_loading_config_is_a_note(bec):
 
     assert codes(diagnose(bec)) == ["devices.loading"]
     assert codes(device_diagnose(bec, "samy")) == ["device.initializing"]
+
+    # the message outlives a device server that died while loading
+    del bec.service_status["DeviceServer"]
+    assert "devices.loading" not in codes(diagnose(bec))
+    assert "device.initializing" not in codes(device_diagnose(bec, "samy"))
+
+
+def test_a_failed_or_cancelled_load_is_not_reported_as_loading(bec):
+    # BEC then empties the config, but the last progress message stays for an hour
+    bec.connector.keys[MessageEndpoints.device_initialization_progress().endpoint] = (
+        messages.DeviceInitializationProgressMessage(
+            device="samy", finished=True, success=True, index=2, total=3
+        )
+    )
+    bec.connector.lists[MessageEndpoints.device_config_history().endpoint] = [
+        messages.AvailableResourceMessage(
+            resource=[{"name": name} for name in bec.device_manager.devices],
+            metadata={"removed_at": NOW - 120},
+        )
+    ]
+    bec.connector.keys[MessageEndpoints.device_config().endpoint] = (
+        messages.AvailableResourceMessage(resource=[])
+    )
+    bec.device_manager.devices.clear()
+
+    result = diagnose(bec)
+
+    assert codes(result) == ["devices.none_loaded"]
+    assert "That load stopped at samy, device 2 of 3." in result["findings"][0]
+    device = device_diagnose(bec, "samx")
+    assert codes(device) == ["device.config_reset"]
+    assert "That load stopped at samy, device 2 of 3." in device["findings"][0]
 
 
 def test_moving_motor_while_the_queue_is_idle(bec):

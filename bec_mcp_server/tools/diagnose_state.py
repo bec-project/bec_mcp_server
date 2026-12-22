@@ -20,13 +20,17 @@ class ServiceState:
 
 @dataclass(frozen=True)
 class InitProgress:
-    """The device server's latest initialization progress message (one key for all devices)."""
+    """The device server's latest initialization progress message (one key for all devices).
+
+    ``aborted`` means that BEC dropped the config before all of its devices were done.
+    """
 
     device: str
     finished: bool
     success: bool
     index: int
     total: int
+    aborted: bool = False
 
 
 @dataclass(frozen=True)

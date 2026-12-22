@@ -23,6 +23,7 @@ from bec_mcp_server.tools import Finding
 from bec_mcp_server.tools.diagnose_state import (
     ConfigReset,
     DeviceState,
+    InitProgress,
     LogRecord,
     QueueState,
     ServiceState,
@@ -190,6 +191,18 @@ def init_failures(snapshot: Snapshot) -> dict[str, str | None]:
     }
 
 
+def _load_in_progress(snapshot: Snapshot) -> InitProgress | None:
+    """How far the device server is with loading a config, or None if it is not loading one.
+
+    The last progress message stays for an hour, also after a load that was aborted or a device
+    server that died while loading.
+    """
+    progress = snapshot.init_progress
+    if progress is None or progress.aborted or device_server_problem(snapshot.services):
+        return None
+    return None if progress.finished and progress.index >= progress.total else progress
+
+
 def _recent_resets(snapshot: Snapshot) -> list[ConfigReset]:
     return [reset for reset in snapshot.config_resets if _recent(reset.timestamp, snapshot)]
 
@@ -198,10 +211,16 @@ def _reset_text(reset: ConfigReset, snapshot: Snapshot) -> str:
     when = (
         f"{_ago(snapshot.now - reset.timestamp)} ago" if reset.timestamp is not None else "recently"
     )
-    return (
+    text = (
         f"The device config was reset {when}, which BEC does when loading a config fails or "
         "is cancelled."
     )
+    progress = snapshot.init_progress
+    if progress is not None and progress.aborted and reset is snapshot.config_resets[-1]:
+        text += (
+            f" That load stopped at {progress.device}, device {progress.index} of {progress.total}."
+        )
+    return text
 
 
 def _outside_limits(device: DeviceState) -> tuple[float, float] | None:
@@ -241,7 +260,7 @@ def device_findings(snapshot: Snapshot, name: str) -> list[Finding]:
 
     findings: list[Finding] = []
     failures = init_failures(snapshot)
-    progress = snapshot.init_progress
+    progress = _load_in_progress(snapshot)
     if name in failures:
         reason = failures[name]
         findings.append(
@@ -479,8 +498,8 @@ def device_overview_findings(snapshot: Snapshot) -> list[Finding]:
             )
         )
 
-    progress = snapshot.init_progress
-    if progress is not None and not (progress.finished and progress.index >= progress.total):
+    progress = _load_in_progress(snapshot)
+    if progress is not None:
         findings.append(
             Finding(
                 "info",

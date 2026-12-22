@@ -81,9 +81,22 @@ def read_device_status(client: Any, name: str) -> Any:
     return client.connector.get(MessageEndpoints.device_status(name))
 
 
-def read_init_progress(client: Any) -> Any:
+def read_init_progress(client: Any) -> state.InitProgress | None:
     """The device server's latest initialization progress; one key for all devices, 1 h expiry."""
-    return client.connector.get(MessageEndpoints.device_initialization_progress())
+    message = client.connector.get(MessageEndpoints.device_initialization_progress())
+    if message is None:
+        return None
+    unfinished = not message.finished or message.index < message.total
+    # BEC empties the config when loading it fails or is cancelled, and leaves the progress as is
+    config = client.connector.get(MessageEndpoints.device_config()) if unfinished else None
+    return state.InitProgress(
+        device=str(message.device),
+        finished=bool(message.finished),
+        success=bool(message.success),
+        index=int(message.index),
+        total=int(message.total),
+        aborted=unfinished and not getattr(config, "resource", None),
+    )
 
 
 def read_config_history(client: Any, count: int = CONFIG_HISTORY_DEPTH) -> list[Any]:
@@ -156,19 +169,6 @@ def device_state(client: Any, name: str, device: Any, *, read_values: bool) -> s
         readback_time=timestamp,
         limits=_limits(device) if positioner else None,
         moving=bool(moving) if isinstance(moving, (int, float)) else None,
-    )
-
-
-def init_progress_from(message: Any) -> state.InitProgress | None:
-    """The device server's latest initialization progress message as a snapshot entry."""
-    if message is None:
-        return None
-    return state.InitProgress(
-        device=str(message.device),
-        finished=bool(message.finished),
-        success=bool(message.success),
-        index=int(message.index),
-        total=int(message.total),
     )
 
 
@@ -314,9 +314,7 @@ def collect(
     if devices is not None:
         _collect_devices(client, snapshot, devices, device)
     snapshot.init_progress = _gather(
-        snapshot,
-        "the device initialization progress",
-        lambda: init_progress_from(read_init_progress(client)),
+        snapshot, "the device initialization progress", lambda: read_init_progress(client)
     )
     snapshot.config_resets = (
         _gather(
