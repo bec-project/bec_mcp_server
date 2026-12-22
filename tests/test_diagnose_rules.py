@@ -429,13 +429,21 @@ def test_no_limit_finding_when_limits_do_not_apply(device):
 def test_moving_with_unread_queue_is_only_a_note():
     snap = snapshot(motor(moving=True), queues=None)
 
-    assert device_codes(snap) == ["device.moving"]
+    (finding,) = diag.device_findings(snap, "samx")
+
+    assert (finding.severity, finding.code) == ("info", "device.moving")
+    assert finding.message == "samx is moving."
 
 
 def test_moving_while_scans_are_pending_is_only_a_note():
     snap = snapshot(motor(moving=True), queues=[QueueState("primary", "RUNNING", pending=2)])
 
-    assert device_codes(snap) == ["device.moving"]
+    (finding,) = diag.device_findings(snap, "samx")
+
+    assert (finding.severity, finding.code) == ("info", "device.moving")
+    assert finding.message == "samx is moving while the scan queue is busy."
+    # bec_queue sends the agent here when the last move of samx failed
+    assert finding.next_tool == diag.TOOL_DEVICE_READ
 
 
 def test_a_plain_move_under_way_is_no_problem():

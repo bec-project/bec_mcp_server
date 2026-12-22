@@ -34,7 +34,6 @@ TOOL_STATUS = "bec_status"
 TOOL_DEVICES = "bec_devices"
 TOOL_DEVICE_READ = "bec_device_read"
 TOOL_DEVICE_DIAGNOSE = "bec_device_diagnose"
-TOOL_QUEUE = "bec_queue"
 TOOL_LOGS = "bec_logs"
 
 #: loguru's ERROR level number, as bec_lib's LogLevel defines it
@@ -477,8 +476,16 @@ def _live_device_findings(snapshot: Snapshot, device: DeviceState) -> list[Findi
                 )
             )
         else:
+            busy = "" if snapshot.queues is None else " while the scan queue is busy"
             findings.append(
-                Finding("info", "device.moving", f"{name} is moving.", name, TOOL_QUEUE)
+                Finding(
+                    "info",
+                    "device.moving",
+                    f"{name} is moving{busy}.",
+                    name,
+                    TOOL_DEVICE_READ,
+                    {"device": name},
+                )
             )
     return findings
 
