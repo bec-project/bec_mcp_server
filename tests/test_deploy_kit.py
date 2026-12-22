@@ -4,13 +4,24 @@ The kit is mostly configuration and prose, so nothing else notices when a flag i
 environment variable is dropped. These tests read the kit's files and compare them with the code.
 """
 
+import asyncio
+import contextlib
+import importlib.util
 import json
 import re
+import socket
 import subprocess
 import sys
+import threading
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
+from live_server import TOKEN, LiveServer
+
+from bec_mcp_server.app import build_app
+from bec_mcp_server.settings import Settings
+from bec_mcp_server.tools.status import CORE_SERVICES
 
 REPO = Path(__file__).resolve().parents[1]
 DEPLOY = REPO / "deploy"
@@ -91,3 +102,144 @@ def test_client_files_are_valid_json_without_a_token(path):
     json.loads(text)
     for header in re.findall(r'"Authorization":\s*"([^"]*)"', text):
         assert header in ("Bearer ${BEC_MCP_TOKEN}", "Bearer $BEC_MCP_TOKEN")
+
+
+def test_the_guide_shows_the_tools_the_server_lists(make_connection):
+    server = build_app(connection=make_connection()).server
+    tools = sorted(tool.name for tool in asyncio.run(server.list_tools()))
+    guide = (DEPLOY / "README.md").read_text(encoding="utf-8")
+
+    count, names = re.search(r"^(\d+) tools: (.+), \.\.\.$", guide, flags=re.M).groups()
+
+    assert int(count) == len(tools)
+    assert names.split(", ") == tools[: names.count(",") + 1]
+
+
+# ---------------------------------------------------------------------- deploy/mcp_check.py
+
+
+@pytest.fixture
+def mcp_check(monkeypatch, capsys):
+    """Run the connection check with a URL and a token; gives its exit status and its output."""
+    spec = importlib.util.spec_from_file_location("mcp_check", DEPLOY / "mcp_check.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+
+    def run(url, token=TOKEN):
+        monkeypatch.setenv("BEC_MCP_URL", url)
+        monkeypatch.setenv("BEC_MCP_TOKEN", token)
+        return module.main(), capsys.readouterr().out
+
+    return run
+
+
+def _http_settings(**kwargs):
+    return Settings(transport="streamable-http", **{"token": TOKEN, **kwargs})
+
+
+@contextlib.contextmanager
+def _raw_server(*answers):
+    """Answer one connection after the other with the given bytes and close it."""
+
+    def serve():
+        for answer in answers:
+            peer, _ = listener.accept()
+            with peer:
+                request = b""
+                while not request.endswith(b"}}}") and (chunk := peer.recv(65536)):
+                    request += chunk
+                peer.sendall(answer)
+
+    with socket.create_server(("127.0.0.1", 0)) as listener:
+        thread = threading.Thread(target=serve, daemon=True)
+        thread.start()
+        yield f"http://127.0.0.1:{listener.getsockname()[1]}/mcp"
+        thread.join(5)
+
+
+def test_the_check_passes_for_a_working_server(make_connection, mcp_check):
+    running = {name: SimpleNamespace(status="RUNNING", info={}) for name in CORE_SERVICES}
+    connection = make_connection(service_status=running)
+
+    with LiveServer(_http_settings(), connection=connection) as server:
+        status, output = mcp_check(f"http://127.0.0.1:{server.port}/mcp")
+
+    assert status == 0, output
+    assert "without a token: 401, as expected" in output
+    assert "connected to bec" in output
+    assert "bec_ping (ok): Redis at localhost:6379 answered" in output
+    assert "bec_status (ok): BEC is healthy" in output
+
+
+def test_the_check_shows_a_problem_an_agent_would_be_told_about(make_connection, mcp_check):
+    with LiveServer(_http_settings(), connection=make_connection()) as server:
+        status, output = mcp_check(f"http://127.0.0.1:{server.port}/mcp")
+
+    # the agent can work: telling it that BEC's services are missing is what the server is for
+    assert status == 0, output
+    assert "bec_ping (ok)" in output
+    assert "bec_status (problem)" in output
+
+
+def test_the_check_fails_when_the_server_cannot_reach_bec(make_connection, mcp_check):
+    connection = make_connection(swallow_failure=True)
+
+    with LiveServer(_http_settings(), connection=connection) as server:
+        status, output = mcp_check(f"http://127.0.0.1:{server.port}/mcp")
+
+    assert status == 1, output
+    assert "bec_ping (problem): BEC is unreachable" in output
+    assert "cannot reach BEC" in output.splitlines()[-1]
+
+
+@pytest.mark.parametrize(
+    "path, token, hint",
+    [
+        ("/mcp", "another-token", "the token was rejected"),
+        ("/", TOKEN, "the server's path is /mcp unless it was started with --path"),
+        ("/mcp", "a token\nin two lines", "BEC_MCP_TOKEN holds more than one token"),
+    ],
+)
+def test_the_check_explains_what_is_wrong(make_connection, mcp_check, path, token, hint):
+    with LiveServer(_http_settings(), connection=make_connection()) as server:
+        status, output = mcp_check(f"http://127.0.0.1:{server.port}{path}", token)
+
+    assert status != 0
+    assert hint in output
+    assert token == TOKEN or token not in output
+
+
+def test_the_check_refuses_a_server_without_a_token(make_connection, mcp_check):
+    settings = _http_settings(token=None, allow_unauthenticated=True)
+
+    with LiveServer(settings, connection=make_connection()) as server:
+        status, output = mcp_check(f"http://127.0.0.1:{server.port}/mcp")
+
+    assert status == 1
+    assert "without a token the server answered 200, expected 401" in output
+
+
+@pytest.mark.parametrize(
+    "url", ["127.0.0.1:8000/mcp", "http://127.0.0.1:port/mcp", "http://127.0.0.1:1/mcp"]
+)
+def test_the_check_names_a_url_it_cannot_reach(mcp_check, url):
+    status, output = mcp_check(url)
+
+    assert status == 1
+    assert output.startswith(f"cannot reach {url}: ")
+
+
+@pytest.mark.parametrize(
+    "answers",
+    [
+        (b"-ERR unknown command 'POST'\r\n",),
+        (b"HTTP/1.1 401 Unauthorized\r\nContent-Length: 0\r\n\r\n", b""),
+    ],
+    ids=["not an HTTP server", "gone after the first request"],
+)
+def test_the_check_names_a_server_that_does_not_answer(mcp_check, answers):
+    with _raw_server(*answers) as url:
+        status, output = mcp_check(url)
+
+    assert status == 1
+    assert f"cannot reach {url}: " in output
