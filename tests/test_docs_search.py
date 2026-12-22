@@ -518,6 +518,24 @@ def test_bad_gzip_refresh_keeps_serving_the_last_good_index(tmp_path, damage):
     assert "invalid gzip docs index" in described["error"]
 
 
+@pytest.mark.parametrize("as_url", [False, True])
+def test_a_local_index_is_only_read_when_it_changed(tmp_path, as_url):
+    folder = tmp_path / "bec docs"
+    folder.mkdir()
+    _, index_path = _docs(folder)
+    location = index_path.as_uri() if as_url else str(index_path)
+    docs = DocsIndex(DocsIndexConfig(location=location))
+
+    docs.search("profile picker")
+    loaded = docs._snapshot
+    docs.search("profile picker")
+    assert docs._snapshot is loaded
+
+    os.utime(index_path, (0, 0))
+    docs.search("profile picker")
+    assert docs._snapshot is not loaded
+
+
 def test_unknown_schema_version_is_rejected(tmp_path):
     index_path = tmp_path / "index.json"
     index_path.write_text(

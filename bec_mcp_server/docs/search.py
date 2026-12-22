@@ -15,6 +15,7 @@ from __future__ import annotations
 import gzip
 import json
 import math
+import os
 import re
 import threading
 import time
@@ -111,8 +112,19 @@ def _make_snippet(text: str, query_tokens: list[str], max_chars: int = 240) -> s
     return snippet
 
 
-def _is_url(location: str) -> bool:
-    return urlsplit(location).scheme in ("http", "https")
+def _local_path(location: str) -> Path | None:
+    """The file a configured location names; None for an http(s) URL."""
+    parts = urlsplit(location)
+    if parts.scheme in ("http", "https"):
+        return None
+    return Path(os.path.expanduser(unquote(parts.path) if parts.scheme == "file" else location))
+
+
+def _mtime(path: Path) -> float | None:
+    try:
+        return path.stat().st_mtime
+    except OSError:
+        return None
 
 
 def _age_days(generated_at: str | None) -> int | None:
@@ -302,6 +314,7 @@ class DocsIndex:
     def __init__(self, config: DocsIndexConfig | None = None) -> None:
         self.config = config or DocsIndexConfig()
         self.location = self.config.location or DEFAULT_INDEX_URL
+        self._path = _local_path(self.location)
         self._lock = threading.Lock()
         self._snapshot: _Snapshot | None = None
         self._error: str | None = None
@@ -313,44 +326,32 @@ class DocsIndex:
     # ------------------------------------------------------------------ loading
 
     def _needs_reload(self) -> bool:
-        location = self.location
-        if _is_url(location):
+        if self._path is None:
             # also after a failed first download: the retry waits for _next_fetch
             return time.monotonic() >= self._next_fetch
-        if self._snapshot is None:
-            return True
-        try:
-            mtime = Path(location).expanduser().stat().st_mtime
-        except OSError:
-            mtime = None
-        return mtime != self._seen_mtime
+        return self._snapshot is None or _mtime(self._path) != self._seen_mtime
 
-    def _load_configured(self, location: str) -> _Snapshot:
-        if _is_url(location):
+    def _load_configured(self) -> _Snapshot:
+        if self._path is None:
             # schedule the next download before trying, so an unreachable URL is retried after
             # a pause rather than on every call
             delay = min(_RETRY_AFTER_S, self.config.refresh_s)
             self._next_fetch = time.monotonic() + delay
             snapshot = _build_snapshot(
-                _decode_index(_fetch(location, self.config.timeout_s)), location
+                _decode_index(_fetch(self.location, self.config.timeout_s)), self.location
             )
             self._next_fetch = time.monotonic() + self.config.refresh_s
             return snapshot
 
-        path = Path(unquote(urlsplit(location).path) if location.startswith("file:") else location)
-        path = path.expanduser()
         # stat before reading: if a rebuild replaces the file mid-load, the recorded mtime stays
         # older than the new file and the next call loads again
-        try:
-            self._seen_mtime = path.stat().st_mtime
-        except OSError:
-            self._seen_mtime = None
-        return _build_snapshot(_decode_index(path.read_bytes()), str(path))
+        self._seen_mtime = _mtime(self._path)
+        return _build_snapshot(_decode_index(self._path.read_bytes()), str(self._path))
 
     def _reload(self) -> _Snapshot | None:
         """Load the index; on failure keep the last good one (None if there is none yet)."""
         try:
-            snapshot = self._load_configured(self.location)
+            snapshot = self._load_configured()
         except (OSError, ValueError) as exc:
             self._error = f"Could not load the docs index from {self.location}: {exc}."
             return self._snapshot
