@@ -58,8 +58,8 @@ DEFAULT_RANGE_LIMIT = 40
 MAX_RANGE_LIMIT = 200
 #: characters kept of a message without a traceback
 RECORD_MESSAGE_CHARS = 4000
-#: total characters of a range answer, the hard bound on its size
-RANGE_CHAR_BUDGET = 40_000
+#: characters of the records or incidents in an answer, the hard bound on its size
+ANSWER_CHAR_BUDGET = 40_000
 
 #: incidents returned by default, and the most a caller may ask for
 DEFAULT_INCIDENTS = 10
@@ -69,6 +69,8 @@ CONTEXT_BEFORE = 6
 CONTEXT_AFTER = 3
 CONTEXT_BEFORE_S = 60.0
 CONTEXT_AFTER_S = 15.0
+#: leading incidents that keep these records however large the answer gets
+CONTEXT_INCIDENTS = 3
 #: characters of a context record's message
 CONTEXT_MESSAGE_CHARS = 200
 #: characters of an incident's message and of the message quoted in its finding
@@ -355,7 +357,7 @@ def _fit(
     sizes = [len(str(d)) for d in digests]
     low, high = 0, len(digests)
     total = sum(sizes)
-    while total > RANGE_CHAR_BUDGET and high - low > 1:
+    while total > ANSWER_CHAR_BUDGET and high - low > 1:
         if anchor is not None and anchor - low < high - 1 - anchor:
             high -= 1
             total -= sizes[high]
@@ -832,6 +834,21 @@ def incident_finding(incident: Incident, now: float) -> Finding:
 _SEVERITY_RANK = {"error": 0, "warning": 1, "info": 2}
 
 
+def _fit_incidents(digests: list[dict[str, Any]], findings: list[Finding]) -> None:
+    """Shorten both lists, which hold one item per incident, until the answer fits the budget.
+
+    The records around an incident go first, from the last incident on, then whole incidents.
+    """
+    total = sum(len(str(digest)) for digest in digests)
+    total += sum(len(finding.text()) for finding in findings)
+    for digest in reversed(digests[CONTEXT_INCIDENTS:]):
+        if total <= ANSWER_CHAR_BUDGET:
+            return
+        total -= len(str(digest.pop("before"))) + len(str(digest.pop("after")))
+    while total > ANSWER_CHAR_BUDGET and len(digests) > 1:
+        total -= len(str(digests.pop())) + len(findings.pop().text())
+
+
 def log_analysis(
     records: list[LogRecord],
     request: AnalysisRequest,
@@ -848,6 +865,10 @@ def log_analysis(
     )[: request.limit]
     groups = clusters(incidents)
     digests = [incident_digest(records, groups, incident) for incident in shown]
+    findings = [incident_finding(incident, now) for incident in shown]
+    _fit_incidents(digests, findings)
+    shown = shown[: len(digests)]
+    bare = sum("before" not in digest for digest in digests)
     data: dict[str, Any] = {
         "cache": _cache_description(records, source),
         "window": {
@@ -860,21 +881,21 @@ def log_analysis(
     }
     return tool_result(
         True,
-        _analysis_summary(records, request, (incidents, groups, shown), source, now),
-        findings=[incident_finding(incident, now) for incident in shown],
+        _analysis_summary(records, request, (incidents, groups, shown, bare), source, now),
+        findings=findings,
         data=data,
-        truncated=len(shown) < len(incidents),
+        truncated=bare > 0 or len(shown) < len(incidents),
     )
 
 
 def _analysis_summary(  # pylint: disable=too-many-locals
     records: list[LogRecord],
     request: AnalysisRequest,
-    found: tuple[list[Incident], list[list[Incident]], list[Incident]],
+    found: tuple[list[Incident], list[list[Incident]], list[Incident], int],
     source: LogSource,
     now: float,
 ) -> str:
-    incidents, groups, shown = found
+    incidents, groups, shown, bare = found
     parts = [source.note] if source.note else []
     window = f" from the last {request.minutes:g} min" if request.minutes is not None else ""
     where = "cached" if source.cached else "streamed"
@@ -905,8 +926,11 @@ def _analysis_summary(  # pylint: disable=too-many-locals
             f"{refs} started together{when}; the first, {lead.ref} {lead.title}, usually "
             "explains the others."
         )
-    if len(shown) < len(incidents):
-        parts.append("Narrow with minutes or service, or raise limit, to see the rest.")
+    if bare:
+        parts.append(f"The last {bare} come without the records around them.")
+    if bare or len(shown) < len(incidents):
+        more = ", or raise limit," if len(shown) == request.limit < MAX_INCIDENTS else ""
+        parts.append(f"Narrow with minutes or service{more} to see the rest.")
     return " ".join(parts)
 
 

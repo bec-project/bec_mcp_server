@@ -206,7 +206,7 @@ def test_ids_need_the_cache():
 def test_range_output_stays_within_its_budget():
     records = records_from([("ERROR", "ScanServer", SCAN_ABORTION_TRACEBACK)] * 200)
     out = la.log_range(records, la.range_request(limit=200), cached(records))
-    assert len(json.dumps(out)) < la.RANGE_CHAR_BUDGET * 1.3
+    assert len(json.dumps(out)) < la.ANSWER_CHAR_BUDGET * 1.3
     assert out["truncated"] is True
     assert out["data"]["records"][-1]["id"] == 200
 
@@ -401,6 +401,30 @@ def test_an_exception_logged_without_a_traceback_shows_its_type_and_value():
 def test_a_window_longer_than_time_itself_covers_everything(minutes):
     out = analyze(records_from([("ERROR", "ScanServer", "boom")]), minutes=minutes)
     assert out["data"]["incidents_found"] == 1
+
+
+def test_analysis_output_stays_within_its_budget():
+    # as many different failures as may be asked for, each with other records around it
+    rows = []
+    for index in range(la.MAX_INCIDENTS):
+        traceback = SCAN_ABORTION_TRACEBACK.replace("scan_status.py", f"scan_status_{index}.py")
+        rows += [("INFO", "DeviceServer", f"step {i} of attempt {index}") for i in range(5)]
+        rows.append(("ERROR", "ScanServer", f"attempt {index} failed\n{traceback}"))
+    records = records_from(rows)
+
+    default = analyze(records)
+    assert len(default["data"]["incidents"]) == la.DEFAULT_INCIDENTS
+    assert all(incident["before"] for incident in default["data"]["incidents"])
+    assert "or raise limit, to see the rest" in default["summary"]
+
+    out = analyze(records, limit=la.MAX_INCIDENTS)
+    incidents = out["data"]["incidents"]
+    assert len(json.dumps(out)) < la.ANSWER_CHAR_BUDGET * 1.3
+    assert la.DEFAULT_INCIDENTS < len(incidents) == len(out["findings"]) < la.MAX_INCIDENTS
+    # the leading incidents keep the records around them
+    assert [bool(incident.get("before")) for incident in incidents[:4]] == [True] * 3 + [False]
+    assert out["truncated"] is True
+    assert out["summary"].endswith("Narrow with minutes or service to see the rest.")
 
 
 def test_a_quiet_log_says_so():
