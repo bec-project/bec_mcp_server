@@ -94,16 +94,23 @@ def test_unknown_page_is_an_error_that_names_similar_pages(app, call_tool):
     assert "Similar pages: how-to/restart-the-bec-server.md" in result.content[0].text
 
 
-def test_long_page_is_marked_truncated_and_points_at_the_next_section(app, call_tool, monkeypatch):
-    monkeypatch.setattr(search, "_PAGE_MAX_CHARS", 40)
+def test_following_a_long_page_section_by_section_misses_nothing(app, call_tool, monkeypatch):
+    monkeypatch.setattr(search, "_PAGE_MAX_CHARS", 50)
     path = "how-to/restart-the-bec-server.md"
 
     payload = _payload(call_tool(app.server, "bec_docs_page", {"path": path}))
 
     assert payload["truncated"] is True
-    assert len(payload["data"]["text"]) == 40
-    unread = next(h for h in payload["data"]["headings"] if h not in payload["data"]["text"])
-    assert f'Next: bec_docs_page(path="{path}", heading="{unread}")' in payload["findings"][0]
+    assert "Run bec-server stop." in payload["data"]["text"]
+    assert (
+        f'Next: bec_docs_page(path="{path}", heading="Start them again")'
+        in (payload["findings"][0])
+    )
+    rest = _payload(
+        call_tool(app.server, "bec_docs_page", payload["data"]["findings"][0]["next"]["args"])
+    )
+    assert "Run bec-server start." in rest["data"]["text"]
+    assert rest["truncated"] is False and rest["findings"] == []
 
 
 def test_unreadable_index_says_the_docs_are_unavailable(call_tool, tmp_path):

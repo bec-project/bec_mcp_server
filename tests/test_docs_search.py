@@ -345,7 +345,7 @@ def test_page_accepts_paths_and_urls_from_search_results(tmp_path, path):
     page = docs.page(path)
 
     assert page["path"] == "how-to/gui.md"
-    assert page["truncated"] is False
+    assert page["unread"] == []
     assert page["headings"] == ["Switch profiles", "Delete a profile"]
     assert "## Switch profiles" in page["text"]
 
@@ -361,6 +361,61 @@ def test_page_returns_one_section_by_heading(tmp_path):
         docs.page("how-to/gui.md", heading="nope")
 
 
+INSTALL_PAGE = """
+    # Install BEC
+
+    ## Linux
+
+    Check your Python first.
+
+    ### Download
+
+    Fetch the Linux wheel.
+
+    ### Start
+
+    Run it as a service.
+
+    ## macOS
+
+    ### Download
+
+    Fetch the macOS wheel.
+
+    ## Get help
+
+    Ask the BEC team.
+    """
+
+
+def test_a_section_names_the_one_after_it(tmp_path):
+    repo = _make_docs_repo(tmp_path)
+    _write(repo / "docs" / "install.md", INSTALL_PAGE)
+    docs, _ = _docs(tmp_path, repo)
+
+    section = docs.page("install.md", heading="Linux")
+
+    # the subsections are read one by one, so the agent must see that the section goes on
+    assert "Check your Python first." in section["text"]
+    assert section["next_heading"] == "Download"
+    assert docs.page("install.md", heading="Get help")["next_heading"] is None
+
+
+def test_a_heading_used_twice_on_a_page_returns_both_sections(tmp_path):
+    repo = _make_docs_repo(tmp_path)
+    _write(repo / "docs" / "install.md", INSTALL_PAGE)
+    docs, _ = _docs(tmp_path, repo)
+    hit = docs.search("download the macOS wheel")["results"][0]
+    assert (hit["path"], hit["heading"]) == ("install.md", "Download")
+
+    for heading in (hit["heading"], "downl"):
+        section = docs.page(hit["path"], heading=heading)
+
+        assert "Linux wheel" in section["text"] and "macOS wheel" in section["text"]
+        assert "a service" not in section["text"]
+        assert section["next_heading"] == "Get help"
+
+
 def test_unknown_page_suggests_similar_pages(tmp_path):
     docs, _ = _docs(tmp_path)
 
@@ -368,14 +423,23 @@ def test_unknown_page_suggests_similar_pages(tmp_path):
         docs.page("how-to/dock-area-profile.md")
 
 
-def test_long_page_is_cut(tmp_path, monkeypatch):
-    monkeypatch.setattr(search, "_PAGE_MAX_CHARS", 40)
-    docs, _ = _docs(tmp_path)
+@pytest.mark.parametrize("limit", [10, 60, 100, 150, 1000])
+def test_a_long_page_is_cut_between_sections_and_names_the_rest(tmp_path, monkeypatch, limit):
+    repo = _make_docs_repo(tmp_path)
+    _write(
+        repo / "docs" / "steps.md",
+        "# Steps\n\n" + "\n\n".join(f"## Step {n}\n\nBegin {n} and end {n}." for n in range(5)),
+    )
+    docs, _ = _docs(tmp_path, repo)
+    monkeypatch.setattr(search, "_PAGE_MAX_CHARS", limit)
 
-    page = docs.page("how-to/gui.md")
+    page = docs.page("steps.md")
 
-    assert len(page["text"]) == 40
-    assert page["truncated"] is True
+    shown = [n for n in range(5) if f"Begin {n}" in page["text"]]
+    assert shown and all(f"end {n}." in page["text"] for n in shown)
+    assert page["unread"] == [f"Step {n}" for n in range(5) if n not in shown]
+    assert len(page["text"]) <= limit or shown == [0]
+    assert page["headings"] == [f"Step {n}" for n in range(5)]
 
 
 # ---------------------------------------------------------------------- loading

@@ -76,19 +76,18 @@ def page_answer(docs: DocsIndex, path: str, heading: str = "") -> dict[str, Any]
         page = docs.page(path, heading or None)
     except DocsUnavailableError as exc:
         return _unavailable(docs, exc)
-    truncated = page.pop("truncated")
     where = f"Section {page['heading']!r} of" if "heading" in page else "Page"
     findings = _index_findings(docs)
-    if truncated:
-        unread = [name for name in page["headings"] if f"{name}\n" not in page["text"]]
+    if unread := page["unread"]:
         findings.append(
             Finding(
                 "info",
                 "page_truncated",
-                "The page is long and was cut; read the rest one section at a time",
+                f"The text is long and stops before {unread[0]!r}; read the unread sections one "
+                "at a time",
                 subject=page["path"],
-                next_tool="bec_docs_page" if unread else None,
-                next_args={"path": page["path"], "heading": unread[0]} if unread else None,
+                next_tool="bec_docs_page",
+                next_args={"path": page["path"], "heading": unread[0]},
             )
         )
     return tool_result(
@@ -96,7 +95,7 @@ def page_answer(docs: DocsIndex, path: str, heading: str = "") -> dict[str, Any]
         f"{where} {page['title']!r} from the BEC documentation ({page['url']}).",
         findings=findings,
         data=page,
-        truncated=truncated,
+        truncated=bool(unread),
     )
 
 

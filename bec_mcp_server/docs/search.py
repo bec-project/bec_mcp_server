@@ -54,7 +54,7 @@ _MAX_INDEX_BYTES = 64 * 1024 * 1024
 _RETRY_AFTER_S = 300.0
 #: age after which describe() warns that the index may be out of date
 _STALE_INDEX_AFTER_DAYS = 60
-#: full pages are cut here; a section can always be requested on its own
+#: a page's text holds whole sections up to this length; the rest is read section by section
 _PAGE_MAX_CHARS = 12_000
 _MAX_RESULTS = 20
 
@@ -181,6 +181,23 @@ class _Page:
     title: str
     url: str | None
     sections: tuple[_Section, ...]
+
+    @property
+    def headings(self) -> list[str]:
+        """The headings of the page's sections, in order."""
+        return [section.heading for section in self.sections if section.heading]
+
+    def matching(self, heading: str) -> list[int]:
+        """Positions of the sections with this heading; [] unless it names a single heading.
+
+        A heading the page uses more than once ("Example") names every section it heads.
+        """
+        wanted = heading.strip().lower()
+        names = [(section.heading or "").strip().lower() for section in self.sections]
+        found = [index for index, name in enumerate(names) if name == wanted]
+        if not found:
+            found = [index for index, name in enumerate(names) if wanted in name]
+        return found if len({names[index] for index in found}) == 1 else []
 
 
 @dataclass(frozen=True)
@@ -443,6 +460,9 @@ class DocsIndex:
     def page(self, path: str, heading: str | None = None) -> dict[str, Any]:
         """Return one page, or one section of it when a heading is given.
 
+        ``unread`` names the sections that a long text leaves out; ``next_heading`` the section
+        after the one asked for, which may be its first subsection.
+
         Raises:
             LookupError: with a message naming similar pages, or the page's headings.
         """
@@ -456,31 +476,35 @@ class DocsIndex:
                 f"No documentation page at {path!r}.{hint} Use a path from bec_docs_search."
             )
 
-        headings = [section.heading for section in page.sections if section.heading]
         result: dict[str, Any] = {"path": page.path, "title": page.title, "url": page.url}
-        if heading is not None:
-            wanted = heading.strip().lower()
-            matches = [s for s in page.sections if (s.heading or "").strip().lower() == wanted]
-            if not matches:
-                matches = [s for s in page.sections if wanted in (s.heading or "").lower()]
-            if len(matches) != 1:
+        if heading is None:
+            sections = list(page.sections)
+            result["headings"] = page.headings
+        else:
+            positions = page.matching(heading)
+            if not positions:
                 raise LookupError(
                     f"{page.title!r} has no single section matching {heading!r}; its headings "
-                    f"are: {'; '.join(headings)}."
+                    f"are: {'; '.join(page.headings)}."
                 )
-            result.update(heading=matches[0].heading, text=matches[0].text, truncated=False)
-            return result
-
-        parts = [
-            (
-                f"{'#' * section.level} {section.heading}\n{section.text}"
-                if section.heading
-                else section.text
-            )
-            for section in page.sections
-        ]
-        text = "\n\n".join(parts)
-        result.update(
-            headings=headings, text=text[:_PAGE_MAX_CHARS], truncated=len(text) > _PAGE_MAX_CHARS
-        )
+            sections = [page.sections[position] for position in positions]
+            following = page.sections[positions[-1] + 1 :]
+            result["heading"] = sections[0].heading
+            result["next_heading"] = following[0].heading if following else None
+        result["text"], result["unread"] = _join(sections)
         return result
+
+
+def _join(sections: list[_Section]) -> tuple[str, list[str]]:
+    """The text of whole sections up to _PAGE_MAX_CHARS, and the headings of those left out."""
+    parts: list[str] = []
+    length = 0
+    for index, section in enumerate(sections):
+        part = section.text
+        if section.heading:
+            part = f"{'#' * section.level} {section.heading}\n{part}"
+        length += len(part) + 2
+        if parts and length > _PAGE_MAX_CHARS:
+            return "\n\n".join(parts), [s.heading for s in sections[index:] if s.heading]
+        parts.append(part)
+    return "\n\n".join(parts), []
