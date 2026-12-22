@@ -17,16 +17,6 @@ from mcp.server.mcpserver.exceptions import ToolError
 
 logger = logging.getLogger(__name__)
 
-#: failures from these exception types are expected (a BEC service is down, a name does not
-#: exist, a deadline passed) and their message is written for the agent; anything else is a
-#: crash whose text stays in the server log
-ANTICIPATED_ERRORS: tuple[type[Exception], ...] = (
-    TimeoutError,
-    ConnectionError,
-    LookupError,
-    ValueError,
-)
-
 #: how many failed calls mcp_status keeps
 RECENT_FAILURES = 20
 
@@ -220,11 +210,25 @@ class Runtime:
             return await self.pools[pool].run(func, *args, **kwargs)
         except ToolError:
             raise
-        except ANTICIPATED_ERRORS as exc:
-            raise ToolError(str(exc) or type(exc).__name__) from exc
         except Exception as exc:
+            if _is_anticipated(exc):
+                raise ToolError(str(exc) or type(exc).__name__) from exc
             note_crash(exc)
             raise
+
+
+def _is_anticipated(exc: Exception) -> bool:
+    """Whether a failure is expected and its message is written for the agent.
+
+    That is a BEC service that is down, a deadline that passed, a name that does not exist or a
+    wrong argument. Anything else is a crash whose text stays in the server log, including the
+    KeyError or pydantic ValidationError that Python and its libraries derive from LookupError
+    and ValueError.
+    """
+    return isinstance(exc, (ConnectionError, TimeoutError)) or type(exc) in (
+        LookupError,
+        ValueError,
+    )
 
 
 def note_crash(exc: BaseException) -> None:

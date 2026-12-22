@@ -8,6 +8,7 @@ import threading
 import anyio
 import pytest
 from mcp.client import Client
+from pydantic import BaseModel
 
 from bec_mcp_server import app as app_module
 from bec_mcp_server.app import BEC_PRIMER, build_app
@@ -152,9 +153,20 @@ def test_slow_bec_call_fails_at_the_deadline_with_a_clear_error(call_tool, expir
     assert "did not finish within 25s" in result.content[0].text
 
 
-def test_anticipated_failures_reach_the_agent_with_their_message(call_tool):
+@pytest.mark.parametrize(
+    "error",
+    [
+        ConnectionError("Could not connect to BEC Redis at localhost:1"),
+        ConnectionRefusedError("Could not connect to BEC Redis at localhost:1"),
+        TimeoutError("Could not connect to BEC Redis at localhost:1"),
+        LookupError("Could not connect to BEC Redis at localhost:1"),
+        ValueError("Could not connect to BEC Redis at localhost:1"),
+    ],
+    ids=lambda error: type(error).__name__,
+)
+def test_anticipated_failures_reach_the_agent_with_their_message(call_tool, error):
     def refused():
-        raise ConnectionError("Could not connect to BEC Redis at localhost:1")
+        raise error
 
     result = call_tool(_with_probe(build_app(), refused).server, "bec_probe")
 
@@ -162,19 +174,34 @@ def test_anticipated_failures_reach_the_agent_with_their_message(call_tool):
     assert "Could not connect to BEC Redis at localhost:1" in result.content[0].text
 
 
-def test_crash_text_stays_on_the_server(call_tool):
-    def crash():
-        raise AttributeError("'NoneType' object has no attribute 'secret_internal'")
+def _parse_unexpected_reply():
+    class Reply(BaseModel):
+        value: int
 
+    Reply(value="secret_internal")
+
+
+@pytest.mark.parametrize(
+    ("crash", "name"),
+    [
+        (lambda: None.secret_internal, "AttributeError"),
+        (lambda: {}["secret_internal"], "KeyError"),
+        (lambda: "secret_internal".split()[1], "IndexError"),
+        (lambda: json.loads("secret_internal"), "JSONDecodeError"),
+        (lambda: b"\xff secret_internal".decode(), "UnicodeDecodeError"),
+        (_parse_unexpected_reply, "ValidationError"),
+    ],
+)
+def test_crash_text_stays_on_the_server(call_tool, crash, name):
     app = _with_probe(build_app(), crash)
     result = call_tool(app.server, "bec_probe")
     status = _payload(call_tool(app.server, "mcp_status"))
 
     assert result.is_error is True
-    assert "secret_internal" not in result.content[0].text
+    assert result.content[0].text == "Error executing tool bec_probe"
     failure = status["data"]["recent_failures"][0]
     assert failure["tool"] == "bec_probe"
-    assert "AttributeError" in failure["error"]
+    assert name in failure["error"]
     assert "secret_internal" not in failure["error"]
     assert status["findings"] and status["findings"][0].startswith("Warning: bec_probe failed")
     assert status["data"]["findings"][0]["code"] == "recent_tool_failure"

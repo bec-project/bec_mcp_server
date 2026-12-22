@@ -23,10 +23,10 @@ def _audited_app(tmp_path, **settings):
     async def echo(text: str = "", count: int = 1) -> dict:
         return {"text": text, "count": count}
 
-    @app.server.tool(description="Crash probe.", annotations=READ_ONLY_TOOL)
-    async def crash() -> dict:
+    @app.server.tool(description="Unknown name probe.", annotations=READ_ONLY_TOOL)
+    async def unknown() -> dict:
         def fail():
-            raise KeyError("missing internal key")  # anticipated: LookupError
+            raise LookupError("no device 'samz'")
 
         return await app.context.bec_call(fail)
 
@@ -77,12 +77,12 @@ def test_mistakes_a_model_makes_are_recorded(tmp_path, call_tool):
 def test_anticipated_errors_and_crashes_are_told_apart(tmp_path, call_tool):
     app, path = _audited_app(tmp_path)
 
-    call_tool(app.server, "crash")
+    call_tool(app.server, "unknown")
     call_tool(app.server, "bug")
     app.audit_log.flush()
 
     anticipated, crashed = _lines(path)
-    assert "missing internal key" in anticipated["error"]
+    assert "no device 'samz'" in anticipated["error"]
     assert "cause" not in anticipated
     # the agent saw only the generic text; the operator's log keeps the real cause
     assert "division by zero" not in crashed["error"]

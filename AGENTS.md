@@ -108,8 +108,8 @@ with the `call_tool` fixture (see `tests/test_app.py`), not only its helper.
   Findings are `Finding` objects, which read as `<Severity>: <sentence>. Next: <tool>(<args>).` and
   get a structured twin in `data["findings"]`.
 - Expected failures (BEC down, an unknown name, a deadline) raise `ConnectionError`, `LookupError`,
-  `ValueError` or `TimeoutError` with a message written for the agent; anything else is treated as
-  a crash, and its text stays in the server log.
+  `ValueError` or `TimeoutError` with a message written for the agent; anything else, such as a
+  `KeyError`, is treated as a crash, and its text stays in the server log.
 
 ## Related Repositories
 
