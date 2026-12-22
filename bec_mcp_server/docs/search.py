@@ -366,7 +366,12 @@ class DocsIndex:
         snapshot = self._snapshot
         if snapshot is not None and not self._needs_reload():
             return snapshot
-        with self._lock:
+        # one call loads the newer index; until it has it, the others answer from the last one
+        if not self._lock.acquire(  # pylint: disable=consider-using-with
+            blocking=snapshot is None
+        ):
+            return snapshot
+        try:
             if self._needs_reload():
                 self._snapshot = self._reload()
             if self._snapshot is None:
@@ -374,6 +379,8 @@ class DocsIndex:
                     self._error or f"The docs index at {self.location} is not loaded yet."
                 )
             return self._snapshot
+        finally:
+            self._lock.release()
 
     # ------------------------------------------------------------------ queries
 

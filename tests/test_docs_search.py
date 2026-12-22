@@ -604,6 +604,37 @@ def test_url_is_downloaded_again_after_the_refresh_interval(tmp_path, http_index
     assert docs.search("zzz_fresh_marker")["results"][0]["path"] == "fresh.md"
 
 
+def test_a_refresh_does_not_hold_up_other_searches(tmp_path, http_index, monkeypatch):
+    build_docs_index(_make_docs_repo(tmp_path), tmp_path / "index.json")
+    docs = DocsIndex(DocsIndexConfig(location=f"{http_index}/index.json"))
+    expected = docs.search("profile picker")
+    fetching, finish = threading.Event(), threading.Event()
+    real_fetch = search._fetch
+
+    def slow_fetch(*args):
+        fetching.set()
+        finish.wait(30)
+        return real_fetch(*args)
+
+    monkeypatch.setattr(search, "_fetch", slow_fetch)
+    docs._next_fetch = 0.0  # the refresh interval has passed
+    refreshing = threading.Thread(target=docs.search, args=("profile picker",), daemon=True)
+    refreshing.start()
+    try:
+        assert fetching.wait(30)
+        docs._next_fetch = 0.0  # and passes again while the download hangs
+        answers = []
+        other = threading.Thread(
+            target=lambda: answers.append(docs.search("profile picker")), daemon=True
+        )
+        other.start()
+        other.join(10)
+        assert answers == [expected]
+    finally:
+        finish.set()
+        refreshing.join(30)
+
+
 # ---------------------------------------------------------------------- golden queries
 
 
