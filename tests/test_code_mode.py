@@ -213,6 +213,41 @@ def test_symlinks_out_of_a_root_are_refused(tree, src, tmp_path):
     assert tree.files_named("secret.py") == []
 
 
+@pytest.mark.parametrize(
+    "name", [".git/hooks/check.py", ".venv/lib/site.py", "node_modules/gyp.py", ".hidden.py"]
+)
+def test_hidden_files_and_caches_are_refused_by_name_too(tree, src, name):
+    hidden = src / name
+    hidden.parent.mkdir(parents=True, exist_ok=True)
+    hidden.write_text("TOKEN = 'x'\n", encoding="utf-8")
+
+    for request in (f"src/{name}", name, str(hidden)):
+        assert tree.find(request) is None
+    assert tree.files_named(hidden.name) == []
+    with pytest.raises(LookupError, match="not a Python file under the allowed"):
+        code.read_answer(tree, f"src/{name}")
+
+
+@pytest.mark.parametrize("target", [".env", "notes.txt", ".git/check.py"])
+def test_a_link_opens_nothing_its_target_would_not(tree, src, target):
+    file = src / target
+    file.parent.mkdir(exist_ok=True)
+    file.write_text("TOKEN = 'x'\n", encoding="utf-8")
+    (src / "beclike" / "link.py").symlink_to(file)
+
+    assert tree.find("src/beclike/link.py") is None
+    assert tree.files_named("link.py") == []
+
+
+def test_a_root_may_itself_lie_in_a_hidden_directory(tmp_path):
+    packages = tmp_path / ".venv" / "lib" / "site-packages"
+    (packages / "beclike").mkdir(parents=True)
+    (packages / "beclike" / "worker.py").write_text(WORKER, encoding="utf-8")
+    tree = SourceTree([SourceRoot("venv", packages)])
+
+    assert tree.find(str(packages / "beclike" / "worker.py")).display == "venv/beclike/worker.py"
+
+
 @pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="needs FIFOs")
 def test_a_fifo_is_never_opened(tree, src):
     os.mkfifo(src / "beclike" / "pipe.py")

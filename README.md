@@ -206,9 +206,9 @@ In code mode, every answer of another tool that shows a traceback gets a finding
 traceback in plain text, such as `bec_logs` with full detail, at `bec_code_traceback(ref="tb-…")`.
 
 Only regular `.py` files whose real path (after symlinks) lies inside a root are read; `..`,
-absolute paths outside the roots, symlinks out of a root, hidden directories and files over 2 MB are
-refused. Answers are capped at 24,000 characters of code and 200 lines per read. `mcp_status` lists
-the roots by label.
+absolute paths outside the roots, symlinks out of a root, hidden files and directories below a root
+(such as `.venv`) and files over 2 MB are refused. Answers are capped at 24,000 characters of code
+and 200 lines per read. `mcp_status` lists the roots by label.
 
 ## Development
 

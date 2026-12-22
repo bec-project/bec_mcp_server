@@ -2,8 +2,10 @@
 
 Nothing outside these roots is ever read. A path is accepted only when its real location (after
 resolving symlinks) is a regular Python file inside a root's real location, so ``..``, absolute
-paths and symlinks pointing out of a root are all refused the same way. Reads are sized: files
-above :data:`MAX_FILE_BYTES` are refused, and callers cap how many lines they return.
+paths and symlinks pointing out of a root are all refused the same way. Below a root, hidden
+files and directories stay unread as well (``.git``, a ``.venv``), whether they are listed, named
+or reached through a symlink. Reads are sized: files above :data:`MAX_FILE_BYTES` are refused, and
+callers cap how many lines they return.
 
 Tracebacks name files by the path on the host that raised them, which is rarely the path under
 a root here: a service may run from a deployed venv while the root is a checkout. Such paths are
@@ -21,7 +23,7 @@ import stat
 import threading
 import time
 from dataclasses import dataclass, field
-from pathlib import Path, PurePosixPath
+from pathlib import Path, PurePath, PurePosixPath
 from typing import Any, Callable, Iterator, Sequence
 
 #: the only files code mode reads
@@ -36,7 +38,7 @@ MAX_INDEXED_FILES = 200_000
 #: seconds before a root is walked again, so edits in a checkout are picked up
 INDEX_TTL_S = 300.0
 
-#: directories never walked: caches and dependency trees that hold no BEC code
+#: directories never read, like hidden ones: caches and dependency trees that hold no BEC code
 _SKIPPED_DIRS = frozenset({"__pycache__", "node_modules"})
 
 #: parsed files kept for symbol lookups
@@ -226,10 +228,10 @@ class SourceTree:
 
     def _accept(self, root: SourceRoot, rel: PurePosixPath, **kwargs: Any) -> SourceFile | None:
         """``rel`` under ``root`` if it is a readable Python file that stays inside the root."""
-        if rel.is_absolute() or ".." in rel.parts or rel.suffix not in SOURCE_SUFFIXES:
+        if rel.is_absolute() or not _is_source(rel):
             return None
         real = Path(os.path.realpath(root.path.joinpath(*rel.parts)))
-        if not real.is_relative_to(root.path):
+        if not real.is_relative_to(root.path) or not _is_source(real.relative_to(root.path)):
             return None
         try:
             if not stat.S_ISREG(real.stat().st_mode):
@@ -350,6 +352,16 @@ class SourceTree:
         return index
 
 
+def _is_visible(name: str) -> bool:
+    """Whether code mode sees a file or directory of this name."""
+    return not name.startswith(".") and name not in _SKIPPED_DIRS
+
+
+def _is_source(rel: PurePath) -> bool:
+    """Whether ``rel``, a path below a root, names a Python file code mode may read."""
+    return rel.suffix in SOURCE_SUFFIXES and all(_is_visible(part) for part in rel.parts)
+
+
 def _build_index(top: Path) -> _Index:
     index = _Index()
     stack = [(top, ())]
@@ -361,16 +373,19 @@ def _build_index(top: Path) -> _Index:
             continue
         for entry in entries:
             name = entry.name
+            if not _is_visible(name):
+                continue
             try:
                 if entry.is_dir(follow_symlinks=False):
-                    if not name.startswith(".") and name not in _SKIPPED_DIRS:
-                        stack.append((Path(entry.path), parts + (name,)))
+                    stack.append((Path(entry.path), parts + (name,)))
                     continue
                 if not name.endswith(SOURCE_SUFFIXES):
                     continue
                 if entry.is_symlink():
                     real = Path(os.path.realpath(entry.path))
-                    if not real.is_relative_to(top) or not real.is_file():
+                    if not real.is_relative_to(top) or not _is_source(real.relative_to(top)):
+                        continue
+                    if not real.is_file():
                         continue
                 elif not entry.is_file(follow_symlinks=False):
                     continue
