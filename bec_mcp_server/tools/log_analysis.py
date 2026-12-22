@@ -29,7 +29,7 @@ from typing import Annotated, Any, Literal
 from pydantic import BeforeValidator, Field
 
 from bec_mcp_server.bec.connection import BecConnection
-from bec_mcp_server.bec.digest import iso_time
+from bec_mcp_server.bec.digest import first_line, iso_time
 from bec_mcp_server.bec.log_stream import LOG_LEVELS, LogRecord, parse_log_message
 from bec_mcp_server.tools import READ_ONLY_TOOL, BecCall, Finding, tool_result
 from bec_mcp_server.tools.log_rules import UNCLASSIFIED, Rule, classify, devices_named
@@ -756,7 +756,8 @@ def _message(incident: Incident) -> str:
         alarm = parse_alarm_line(record.message)
         if alarm is not None:
             return _clip(alarm.message, INCIDENT_MESSAGE_CHARS)
-    return _clip(record.message, INCIDENT_MESSAGE_CHARS)
+    text = " | ".join(part for part in (record.message, record.exception) if part)
+    return _clip(text, INCIDENT_MESSAGE_CHARS) or "(no message)"
 
 
 def incident_digest(
@@ -807,7 +808,7 @@ def incident_finding(incident: Incident, now: float) -> Finding:
     where = f" at {_origin_text(incident)}" if _origin_text(incident) else ""
     times = f"{incident.count} records" if incident.count > 1 else "once"
     age = f", last {_age(now - record.timestamp)} ago" if record.timestamp is not None else ""
-    quote = _clip(_message(incident).splitlines()[0], FINDING_QUOTE_CHARS).rstrip(". ")
+    quote = _clip(first_line(_message(incident)), FINDING_QUOTE_CHARS).rstrip(". ")
     message = (
         f"{incident.ref} {incident.title}{where} ({times}{age}): {quote}. Likely cause: "
         f"{_likely_cause(incident)}. Try: {_suggestion(incident)}"

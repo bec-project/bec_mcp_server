@@ -375,6 +375,28 @@ def test_most_severe_and_most_recent_come_first_and_limit_cuts():
     assert out["data"]["incidents_found"] == 3
 
 
+def test_an_error_without_a_text_is_still_an_incident():
+    out = analyze(records_from([("ERROR", "ScanServer", "")]))
+    (incident,) = out["data"]["incidents"]
+    assert incident["message"] == "(no message)"
+    assert "(no message). Likely cause" in out["findings"][0]
+
+
+def test_an_exception_logged_without_a_traceback_shows_its_type_and_value():
+    record = parse_log_message(
+        log_message(
+            "Failed to report scan wait",
+            level="ERROR",
+            exception={"type": "ValueError", "value": "no such status", "traceback": True},
+        )
+    )
+    out = analyze([record])
+    assert out["data"]["incidents"][0]["message"] == (
+        "Failed to report scan wait | ValueError: no such status"
+    )
+    assert "ValueError: no such status" in out["findings"][0]
+
+
 def test_a_quiet_log_says_so():
     out = analyze(fill(10))
     assert out["summary"] == "No errors, tracebacks or alarms in the 10 cached records."
