@@ -17,6 +17,9 @@ STATUS_FAILURES_SHOWN = 5
 #: a failure younger than this is reported as a finding
 RECENT_FAILURE_WINDOW_S = 600
 
+#: states of the BEC connection in which the last attempt to reach BEC failed
+_UNREACHABLE = ("failed", "restart_pending")
+
 
 def register(server: MCPServer, context: ToolContext) -> None:
     """Register mcp_status."""
@@ -38,18 +41,8 @@ def server_status(context: ToolContext) -> dict[str, Any]:
     now = datetime.now(timezone.utc)
     pools = {name: pool.describe() for name, pool in runtime.pools.items()}
     failures = list(runtime.recent_failures)[::-1]
-    findings = []
-    for name, pool in pools.items():
-        if pool["in_flight"] >= pool["capacity"]:
-            findings.append(
-                Finding(
-                    "error",
-                    "pool_saturated",
-                    f"All {pool['capacity']} {name} call slots are busy, so new calls fail until "
-                    "earlier ones return; Redis or a BEC service may be hung",
-                    subject=f"{name} pool",
-                )
-            )
+    bec = _bec_state(context)
+    findings = _bec_findings(bec) + _pool_findings(pools)
     if failures and (now - failures[0].at).total_seconds() < RECENT_FAILURE_WINDOW_S:
         latest = failures[0]
         findings.append(
@@ -92,7 +85,7 @@ def server_status(context: ToolContext) -> dict[str, Any]:
         "mode": settings.mode,
         "started_at": runtime.started_at.isoformat(timespec="seconds"),
         "uptime_s": round(runtime.uptime_s),
-        "bec": _bec_state(context),
+        "bec": bec,
         "tool_timeout_s": settings.tool_timeout,
         "pools": pools,
         "calls": {"total": runtime.calls_total, "failed": runtime.calls_failed},
@@ -104,7 +97,9 @@ def server_status(context: ToolContext) -> dict[str, Any]:
         f"mode) for {_duration(runtime.uptime_s)}; {runtime.calls_total} tool calls, "
         f"{runtime.calls_failed} failed."
     )
-    ok = not any(pool["in_flight"] >= pool["capacity"] for pool in pools.values())
+    if bec["state"] in _UNREACHABLE:
+        summary += " BEC is unreachable."
+    ok = all(finding.severity != "error" for finding in findings)
     return tool_result(ok, summary, findings=findings, data=data)
 
 
@@ -116,6 +111,33 @@ def _bec_state(context: ToolContext) -> dict[str, Any]:
     # the status probe must answer even if state() is broken
     except Exception as exc:  # pylint: disable=broad-exception-caught
         return {"state": "unknown", "error": f"{type(exc).__name__}: {exc}"}
+
+
+def _bec_findings(bec: dict[str, Any]) -> list[Finding]:
+    if bec["state"] not in _UNREACHABLE:
+        return []
+    return [
+        Finding(
+            "error",
+            "bec_unreachable",
+            f"BEC was unreachable {_duration(bec['last_error_age_s'])} ago: {bec['last_error']}",
+            subject="redis",
+        )
+    ]
+
+
+def _pool_findings(pools: dict[str, dict[str, Any]]) -> list[Finding]:
+    return [
+        Finding(
+            "error",
+            "pool_saturated",
+            f"All {pool['capacity']} {name} call slots are busy, so new calls fail until earlier "
+            "ones return; Redis or a BEC service may be hung",
+            subject=f"{name} pool",
+        )
+        for name, pool in pools.items()
+        if pool["in_flight"] >= pool["capacity"]
+    ]
 
 
 def _version(distribution: str) -> str | None:

@@ -219,6 +219,22 @@ def test_bec_down_answers_within_the_deadline(make_connection, call_tool):
     assert payload["data"]["findings"][0]["next"] == {"tool": "mcp_status", "args": {}}
 
 
+def test_mcp_status_says_when_bec_could_not_be_reached(make_connection, call_tool):
+    app = build_app(Settings(), connection=make_connection(swallow_failure=True))
+    assert _payload(call_tool(app.server, "mcp_status"))["ok"] is True
+
+    call_tool(app.server, "bec_ping")
+    payload = _payload(call_tool(app.server, "mcp_status"))
+
+    assert payload["ok"] is False
+    assert payload["summary"].endswith("BEC is unreachable.")
+    (finding,) = payload["findings"]
+    assert finding.startswith(
+        "Error: BEC was unreachable 0 s ago: Could not connect to BEC's Redis"
+    )
+    assert "Next:" not in finding
+
+
 def test_mcp_status_reports_the_client_age(make_connection, call_tool, fake_clock):
     connection = make_connection(clock=fake_clock)
     app = build_app(Settings(), connection=connection)
