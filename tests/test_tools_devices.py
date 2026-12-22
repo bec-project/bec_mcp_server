@@ -427,7 +427,11 @@ def test_device_read_selects_signals_by_component_reading_or_dotted_name(beamlin
     dotted = tools.device_read(beamline, "samx.velocity")
     assert dotted["data"]["readback"] == {}
     assert list(dotted["data"]["configuration"]) == ["samx_velocity"]
-    assert dotted["summary"].startswith("samx_velocity = 100 (2.0 h old)")
+    # the limits are those of the position, not of the velocity
+    assert dotted["summary"].startswith("samx_velocity = 100 (2.0 h old). ")
+    assert dotted["data"]["limits"] == {"low": -50, "high": 50}
+    both = tools.device_read(beamline, "samx", signals=["velocity", "readback"])
+    assert "; limits -50 to 50 mm. " in both["summary"]
 
     picked = tools.device_read(beamline, "samx", signals=["readback", "samx_setpoint", "nope"])
     assert set(picked["data"]["readback"]) == {"samx", "samx_setpoint"}

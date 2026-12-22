@@ -605,7 +605,8 @@ def _read_summary(data: dict[str, Any], hinted: list[str], filtered: bool) -> st
         parts.append(f"{name} has no cached readback; {count}")
     else:
         parts.append(f"{name} has no cached values")
-    if data["limits"]:
+    if data["limits"] and (not filtered or any(key in hinted for key in readback)):
+        # they apply to the position: next to a velocity alone they would mislead
         parts.append(f"limits {data['limits']['low']} to {data['limits']['high']}{units}")
     if data["enabled"] is False:
         parts.append("device is disabled, so values may be stale")
