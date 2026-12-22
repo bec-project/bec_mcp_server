@@ -23,7 +23,14 @@ from pydantic import Field
 
 from bec_mcp_server.bec import compat
 from bec_mcp_server.bec.connection import BecConnection
-from bec_mcp_server.bec.digest import MAX_INLINE_SEQUENCE, age_s, first_line, iso_time, jsonable
+from bec_mcp_server.bec.digest import (
+    MAX_INLINE_SEQUENCE,
+    MAX_TEXT_CHARS,
+    age_s,
+    first_line,
+    iso_time,
+    jsonable,
+)
 from bec_mcp_server.tools import READ_ONLY_TOOL, BecCall, tool_result
 
 #: default and maximum page size of bec_devices; beamlines run hundreds of devices
@@ -39,9 +46,6 @@ MAX_READINGS = 100
 
 #: user methods and attributes listed by bec_device_info
 MAX_USER_ACCESS = 50
-
-#: strings longer than this are cut; device values and docs are written by other people
-MAX_TEXT_CHARS = 500
 
 DeviceType = Literal["positioner", "signal", "computed_signal", "device"]
 ReadoutPriority = Literal["monitored", "baseline", "async", "continuous", "on_request"]
@@ -107,8 +111,6 @@ def _format_age(seconds: float | None) -> str:
 
 def _value_digest(value: Any) -> Any:
     """Small values inline; long arrays and numeric lists become shape plus statistics."""
-    if isinstance(value, str):
-        return _text(value)
     if (
         isinstance(value, (list, tuple))
         and len(value) > MAX_INLINE_SEQUENCE
