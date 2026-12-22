@@ -571,8 +571,28 @@ def test_states_invalid_state_trips_enabled_interlock(connector, make_client):
         "Error: Beamline state shutter_open is invalid: Shutter is closed. "
         'Next: bec_device_read(device="samx").'
     )
-    assert _structured(result)[1]["next"] == {"tool": "bec_queue", "args": {}}
     assert result["ok"] is False
+
+
+def test_the_interlock_does_not_send_the_agent_back_to_the_queue(connector, make_client):
+    _publish_states(connector, ("shutter_open", "invalid", "Shutter is closed"))
+    _set_interlock(connector, enabled=True, watched={"shutter_open": ["valid"]})
+    lock = messages.ScanQueueLock(identifier=queue_states.INTERLOCK_LOCK_ID, reason="interlock")
+    _publish_queue(connector, [], status="LOCKED", locks=[lock])
+    client = make_client()
+
+    (locked,) = _structured(queue_digest(client))
+    assert locked["next"] == {"tool": "bec_beamline_states", "args": {}}
+    tripped = _structured(beamline_states_digest(client))
+    set_state(connector, "shutter_open", "valid", "Shutter is open")
+    released = _structured(beamline_states_digest(client))
+
+    assert [finding["code"] for finding in tripped + released] == [
+        "state_invalid",
+        "interlock_tripped",
+        "interlock_lock_without_trip",
+    ]
+    assert not [f for f in tripped + released if f["next"] and f["next"]["tool"] == "bec_queue"]
 
 
 def test_states_follow_a_state_driven_to_invalid(connector, make_client):

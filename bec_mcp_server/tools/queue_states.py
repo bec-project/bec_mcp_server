@@ -577,7 +577,6 @@ def _interlock_findings(
                 f"{', '.join(interlock['tripped_by'])}{locked}. New requests wait until these "
                 "states are back to an accepted status",
                 subject="scan_interlock",
-                next_tool="bec_queue",
             )
         )
     elif interlock["primary_queue_locked"]:
@@ -588,7 +587,6 @@ def _interlock_findings(
                 "The primary queue still carries the scan interlock lock although no watched "
                 "state is out of range now",
                 subject="scan_interlock",
-                next_tool="bec_queue",
             )
         )
     return findings
