@@ -20,9 +20,10 @@ import logging
 import time
 from dataclasses import dataclass
 from pathlib import PurePosixPath
-from typing import Any, Callable
+from typing import Annotated, Any, Callable
 
 from mcp.server.mcpserver import MCPServer
+from pydantic import Field
 
 from bec_mcp_server.runtime import CallPool
 from bec_mcp_server.source.roots import SourceFile, SourceRoot, SourceTree, Symbol
@@ -80,7 +81,11 @@ def register(server: MCPServer, context: ToolContext, hints: TracebackHints) -> 
         "whole function that raised.",
         annotations=READ_ONLY_TOOL,
     )
-    async def bec_code_traceback(traceback: str = "", ref: str = "", record: int = 0) -> dict:
+    async def bec_code_traceback(
+        traceback: Annotated[str, Field(description="The traceback as Python printed it")] = "",
+        ref: Annotated[str, Field(description="Ref named by a finding, e.g. 'tb-1a2b3c4d'")] = "",
+        record: Annotated[int, Field(description="Id of the log record that holds it")] = 0,
+    ) -> dict:
         return await context.runtime.call(
             "code", _without_hints, traceback_call, tree, hints, traceback, ref, record
         )
@@ -91,7 +96,15 @@ def register(server: MCPServer, context: ToolContext, hints: TracebackHints) -> 
         annotations=READ_ONLY_TOOL,
     )
     async def bec_code_read(  # pylint: disable=too-many-arguments,too-many-positional-arguments
-        path: str = "", symbol: str = "", line: int = 0, start: int = 0, end: int = 0
+        path: Annotated[
+            str, Field(description="File as <root>/<path>.py, or a dotted module name")
+        ] = "",
+        symbol: Annotated[
+            str, Field(description="Function or class to show whole, e.g. 'Worker.run'")
+        ] = "",
+        line: Annotated[int, Field(description="Line to show with the code around it")] = 0,
+        start: Annotated[int, Field(description="First line of a range")] = 0,
+        end: Annotated[int, Field(description="Last line of a range")] = 0,
     ) -> dict:
         return await context.runtime.call(
             "code", _without_hints, read_answer, tree, path, symbol, line, start, end
@@ -102,7 +115,15 @@ def register(server: MCPServer, context: ToolContext, hints: TracebackHints) -> 
         "text, such as an error message or a function name.",
         annotations=READ_ONLY_TOOL,
     )
-    async def bec_code_search(text: str = "", path: str = "", limit: int = SEARCH_LIMIT) -> dict:
+    async def bec_code_search(
+        text: Annotated[str, Field(description="Text to find, upper and lower case alike")] = "",
+        path: Annotated[
+            str, Field(description="Only below this root, directory or file, e.g. 'bec/bec_lib'")
+        ] = "",
+        limit: Annotated[
+            int, Field(description=f"Lines to return (1 to {MAX_SEARCH_LIMIT})")
+        ] = SEARCH_LIMIT,
+    ) -> dict:
         return await context.runtime.call(
             "code", _without_hints, search_answer, tree, text, path, limit, search_budget
         )
