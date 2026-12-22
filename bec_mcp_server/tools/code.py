@@ -200,7 +200,7 @@ class _FrameView:
             return
         try:
             self.lines = tree.read_lines(self.source)
-        except (LookupError, ValueError, OSError) as exc:
+        except (LookupError, ValueError) as exc:
             self.error = str(exc)
             return
         self.check, self.line_here = _compare(self.lines, self.frame)
@@ -783,7 +783,7 @@ class _Scan:  # pylint: disable=too-few-public-methods
                 return False
             try:
                 lines = self.tree.read_lines(source)
-            except (LookupError, ValueError, OSError):
+            except (LookupError, ValueError):
                 continue
             self.files_read += 1
             hits = [n for n, content in enumerate(lines, 1) if self.folded in content.casefold()]

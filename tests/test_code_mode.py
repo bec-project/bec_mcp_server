@@ -255,6 +255,21 @@ def test_a_fifo_is_never_opened(tree, src):
     assert tree.find("src/beclike/pipe.py") is None
 
 
+@pytest.mark.skipif(os.geteuid() == 0, reason="root reads every file")
+def test_a_file_the_server_may_not_read_is_named_without_its_host_path(call_tool, src):
+    traceback_text = _raise_in(src)
+    (src / "beclike" / "worker.py").chmod(0)
+    app = build_app(_code_settings(src))
+
+    read = call_tool(app.server, "bec_code_read", {"path": "beclike.worker"})
+    resolved = call_tool(app.server, "bec_code_traceback", {"traceback": traceback_text})
+
+    assert read.is_error
+    for answer in (read.content[0].text, resolved.content[0].text):
+        assert "src/beclike/worker.py cannot be read: Permission denied" in answer
+        assert str(src) not in answer.replace(json.dumps(traceback_text), "")
+
+
 def test_large_files_are_refused(monkeypatch, tree):
     monkeypatch.setattr(roots_module, "MAX_FILE_BYTES", 100)
 

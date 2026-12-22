@@ -275,20 +275,24 @@ class SourceTree:
 
         Raises:
             ValueError: if the file is larger than MAX_FILE_BYTES.
-            LookupError: if it vanished or left the root since it was resolved.
+            LookupError: if it vanished or left the root since it was resolved, or cannot be read.
         """
         checked = self._accept(source.root, source.rel)
         if checked is None:
             raise LookupError(f"{source.display} is no longer a file under its source root")
         real = Path(os.path.realpath(checked.location))
-        size = real.stat().st_size
-        if size > MAX_FILE_BYTES:
-            raise ValueError(
-                f"{source.display} is {size // 1000} kB, more than code mode reads "
-                f"({MAX_FILE_BYTES // 1000} kB)"
-            )
-        with real.open("r", encoding="utf-8-sig", errors="replace") as handle:
-            text = handle.read()
+        try:
+            size = real.stat().st_size
+            if size > MAX_FILE_BYTES:
+                raise ValueError(
+                    f"{source.display} is {size // 1000} kB, more than code mode reads "
+                    f"({MAX_FILE_BYTES // 1000} kB)"
+                )
+            with real.open("r", encoding="utf-8-sig", errors="replace") as handle:
+                text = handle.read()
+        except OSError as exc:
+            # the error's own text names the path on this host
+            raise LookupError(f"{source.display} cannot be read: {exc.strerror}") from exc
         # str.splitlines() also splits at page breaks and other separators, which Python's line
         # numbers do not count
         return text.removesuffix("\n").split("\n") if text else []
