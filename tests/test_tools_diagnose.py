@@ -286,7 +286,7 @@ def test_device_diagnose_calls_no_other_tool(bec, peers):
 
 
 # ---------------------------------------------------------------------------
-# Jan's test: disable a device, narrow a motor's limits
+# a disabled device and a motor with narrowed limits
 # ---------------------------------------------------------------------------
 
 
