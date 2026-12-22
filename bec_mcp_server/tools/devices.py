@@ -685,13 +685,19 @@ def register(server: Any, connection: BecConnection, call: BecCall) -> None:
     async def bec_devices(  # pylint: disable=too-many-arguments,too-many-positional-arguments
         prefix: Annotated[str | None, Field(description="Name prefix, e.g. 'sam'")] = None,
         tag: Annotated[str | None, Field(description="Device tag")] = None,
-        readout_priority: ReadoutPriority | None = None,
+        readout_priority: Annotated[
+            ReadoutPriority | None, Field(description="Only devices read out this way")
+        ] = None,
         device_type: Annotated[
             DeviceType | None, Field(description="'positioner' lists the motors")
         ] = None,
-        enabled_only: bool = False,
-        limit: Annotated[int, Field(ge=1, le=MAX_DEVICE_LIMIT)] = DEFAULT_DEVICE_LIMIT,
-        offset: Annotated[int, Field(ge=0)] = 0,
+        enabled_only: Annotated[bool, Field(description="Leave out disabled devices")] = False,
+        limit: Annotated[
+            int, Field(ge=1, le=MAX_DEVICE_LIMIT, description="Devices to list")
+        ] = DEFAULT_DEVICE_LIMIT,
+        offset: Annotated[
+            int, Field(ge=0, description="Devices to skip, to page through a long list")
+        ] = 0,
     ) -> dict[str, Any]:
         return await call(
             connection.run,
@@ -713,7 +719,9 @@ def register(server: Any, connection: BecConnection, call: BecCall) -> None:
     async def bec_device_info(
         device: Annotated[str | None, Field(description="Device name, e.g. 'samx'")] = None,
         kind: Annotated[SignalKind | None, Field(description="Only signals of this kind")] = None,
-        limit: Annotated[int, Field(ge=1, le=MAX_SIGNAL_LIMIT)] = DEFAULT_SIGNAL_LIMIT,
+        limit: Annotated[
+            int, Field(ge=1, le=MAX_SIGNAL_LIMIT, description="Signals to list")
+        ] = DEFAULT_SIGNAL_LIMIT,
     ) -> dict[str, Any]:
         return await call(connection.run, device_info, device=device, kind=kind, limit=limit)
 
@@ -727,7 +735,9 @@ def register(server: Any, connection: BecConnection, call: BecCall) -> None:
         signals: Annotated[
             list[str] | None, Field(description="Only these signals, e.g. ['velocity']")
         ] = None,
-        include_config: bool = True,
+        include_config: Annotated[
+            bool, Field(description="Also return the configuration signals")
+        ] = True,
     ) -> dict[str, Any]:
         return await call(
             connection.run,
