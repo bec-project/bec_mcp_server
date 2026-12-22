@@ -260,8 +260,9 @@ def test_healthy_beamline(bec, peers):
     assert peers.calls == [("queue", (bec, 1)), ("states", (bec,))]
 
 
-def test_healthy_device_reports_its_cached_facts(bec):
-    result = device_diagnose(bec, "SAMX")
+@pytest.mark.parametrize("name", ["samx", "SAMX", "dev.samx", "samx.velocity"])
+def test_healthy_device_reports_its_cached_facts(bec, name):
+    result = device_diagnose(bec, name)
 
     assert result["ok"] is True
     assert result["findings"] == []
@@ -383,7 +384,7 @@ def test_a_failed_or_cancelled_load_is_not_reported_as_loading(bec):
 
     assert codes(result) == ["devices.none_loaded"]
     assert "That load stopped at samy, device 2 of 3." in result["findings"][0]
-    device = device_diagnose(bec, "samx")
+    device = device_diagnose(bec, "dev.samx")
     assert codes(device) == ["device.config_reset"]
     assert "That load stopped at samy, device 2 of 3." in device["findings"][0]
 

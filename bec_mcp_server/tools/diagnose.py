@@ -33,6 +33,7 @@ from bec_mcp_server.bec.digest import jsonable
 from bec_mcp_server.tools import READ_ONLY_TOOL, BecCall, Finding, logs, queue_states, scans, status
 from bec_mcp_server.tools import diagnose_rules as rules
 from bec_mcp_server.tools import diagnose_state as state
+from bec_mcp_server.tools.devices import resolve_device
 
 logger = logging.getLogger(__name__)
 
@@ -262,14 +263,6 @@ def _gather(snapshot: state.Snapshot, source: str, read: Callable[[], T]) -> T |
         return None
 
 
-def _resolve(devices: dict[str, Any], name: str) -> str | None:
-    name = (name or "").strip()
-    if name in devices:
-        return name
-    folded = {key.casefold(): key for key in devices}
-    return folded.get(name.casefold())
-
-
 def _collect_devices(
     client: Any, snapshot: state.Snapshot, devices: dict[str, Any], device: str | None
 ) -> None:
@@ -287,7 +280,7 @@ def _collect_devices(
             if entry is not None:
                 snapshot.devices[name] = entry
         return
-    name = _resolve(devices, device)
+    name, _ = resolve_device(devices, device)
     if name is not None:
         snapshot.devices[name] = _gather(
             snapshot,
@@ -415,7 +408,7 @@ def device_diagnose(
         snapshot = collect(client, device=device or None, window_s=window_s)
     if not device:
         return rules.diagnose_devices(snapshot, max_findings=MAX_FINDINGS)
-    name = next(iter(snapshot.devices), device)
+    name = next(iter(snapshot.devices), device.removeprefix("dev."))
     return rules.diagnose_device(snapshot, name, max_findings=MAX_FINDINGS)
 
 
