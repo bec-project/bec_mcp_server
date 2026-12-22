@@ -315,6 +315,18 @@ def test_a_traceback_resolves_to_the_raising_function_and_its_callers(tree, src)
     assert answer["ok"] is True
 
 
+def test_lines_are_numbered_as_python_numbers_them(tree, src):
+    # a byte order mark, page breaks between sections and separators inside a string: none of
+    # them starts a new line in a traceback
+    text = WORKER.replace("class Worker:", 'SEPARATORS = "\x1c \x85 \u2028"\n\f\nclass Worker:')
+    (src / "beclike" / "worker.py").write_text(text, encoding="utf-8-sig")
+
+    raiser = _answer(tree, _raise_in(src))["data"]["frames"][-1]
+
+    assert (raiser["source_check"], raiser["line"]) == ("matches", 14)
+    assert raiser["in"] == "Worker._move"
+
+
 def test_a_traceback_from_another_host_matches_by_path_tail(tree, src):
     text = _raise_in(src, path_prefix="/opt/bec/venv/lib/python3.11/site-packages")
 

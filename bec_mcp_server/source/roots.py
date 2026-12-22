@@ -287,8 +287,11 @@ class SourceTree:
                 f"{source.display} is {size // 1000} kB, more than code mode reads "
                 f"({MAX_FILE_BYTES // 1000} kB)"
             )
-        with real.open("r", encoding="utf-8", errors="replace") as handle:
-            return handle.read().splitlines()
+        with real.open("r", encoding="utf-8-sig", errors="replace") as handle:
+            text = handle.read()
+        # str.splitlines() also splits at page breaks and other separators, which Python's line
+        # numbers do not count
+        return text.removesuffix("\n").split("\n") if text else []
 
     def symbols(self, source: SourceFile, lines: list[str] | None = None) -> list[Symbol]:
         """Every function and class in the file, outermost first; [] if it does not parse."""
