@@ -58,7 +58,8 @@ _RETRY_AFTER_S = 300.0
 _STALE_INDEX_AFTER_DAYS = 60
 #: a page's text holds whole sections up to this length; the rest is read section by section
 _PAGE_MAX_CHARS = 12_000
-_MAX_RESULTS = 20
+#: the most pages one search returns
+MAX_RESULTS = 20
 
 
 def _tokenize(text: str) -> list[str]:
@@ -421,7 +422,7 @@ class DocsIndex:
         query_tokens = _query_tokens(query)
         scores = snapshot.score(query_tokens)
 
-        limit = min(max(1, int(limit)), _MAX_RESULTS)
+        limit = min(max(1, int(limit)), MAX_RESULTS)
         results: list[dict[str, Any]] = []
         seen_pages: set[str] = set()
         # one result per page, its best section: distinct pages are what an answer cites

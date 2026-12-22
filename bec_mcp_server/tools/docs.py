@@ -2,11 +2,12 @@
 
 from __future__ import annotations
 
-from typing import Any
+from typing import Annotated, Any
 
 from mcp.server.mcpserver import MCPServer
+from pydantic import Field
 
-from bec_mcp_server.docs.search import DocsIndex, DocsUnavailableError
+from bec_mcp_server.docs.search import MAX_RESULTS, DocsIndex, DocsUnavailableError
 from bec_mcp_server.runtime import CallPool
 from bec_mcp_server.tools import READ_ONLY_TOOL, Finding, ToolContext, tool_result
 
@@ -28,7 +29,10 @@ def register(server: MCPServer, context: ToolContext) -> None:
         "the best-matching pages with their URLs.",
         annotations=READ_ONLY_TOOL,
     )
-    async def bec_docs_search(query: str = "", limit: int = 5) -> dict:
+    async def bec_docs_search(
+        query: Annotated[str, Field(description="Question or keywords, in English")] = "",
+        limit: Annotated[int, Field(description=f"Pages to return (1 to {MAX_RESULTS})")] = 5,
+    ) -> dict:
         return await context.runtime.call("docs", search_answer, docs, query, limit)
 
     @server.tool(
@@ -36,7 +40,10 @@ def register(server: MCPServer, context: ToolContext) -> None:
         "section when a heading is given.",
         annotations=READ_ONLY_TOOL,
     )
-    async def bec_docs_page(path: str = "", heading: str = "") -> dict:
+    async def bec_docs_page(
+        path: Annotated[str, Field(description="Path or URL from bec_docs_search")] = "",
+        heading: Annotated[str, Field(description="Heading of the one section to return")] = "",
+    ) -> dict:
         return await context.runtime.call("docs", page_answer, docs, path, heading)
 
 
