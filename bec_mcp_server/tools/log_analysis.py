@@ -85,7 +85,7 @@ INCIDENT_IDS = 5
 #: scan and device names searched in context records this far around the first occurrence
 SCAN_WINDOW_S = 30.0
 
-_SCAN_NUMBER_RE = re.compile(r"['\"]scan_number['\"]: (\d+)")
+_SCAN_NUMBER_RE = re.compile(r"['\"]scan_number['\"]: (\d{1,9})\b")
 _SCAN_NAME_RE = re.compile(r"['\"]scan_name['\"]: ['\"](\w+)['\"]")
 _SCAN_ID_RE = re.compile(
     r"\bscan[_ ]id['\"]?[:=]\s*['\"]?([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})"

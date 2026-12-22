@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import time
 
 import pytest
 from log_fakes import SCAN_ABORTION_TRACEBACK
@@ -187,6 +188,36 @@ def test_the_digest_bounds_frames_per_exception():
     assert len(entry["frames"]) == INNER_FRAMES + OUTER_FRAMES
     assert entry["frames_skipped"] == 30 - INNER_FRAMES - OUTER_FRAMES
     assert entry["frames"][-1]["line"] == 29
+
+
+LONG = 60_000
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "^" * LONG + "x",
+        "  +" + "-" * LONG + "x",
+        '  File "a.py", line 1, in ' + "\u2028" * LONG + "x",
+        " " * LONG + "x",
+    ],
+    ids=["markers", "separator", "function", "blanks"],
+)
+def test_a_very_long_line_is_read_in_no_time(line):
+    text = f'Traceback (most recent call last):\n  File "a.py", line 1, in f\n{line}\nKeyError: 1'
+    started = time.process_time()
+    tb = parse_traceback(text)
+    assert time.process_time() - started < 2
+    assert tb.raised.text() == "KeyError: 1"
+
+
+def test_a_line_number_no_file_can_have_is_not_a_frame():
+    digits = "9" * 5000
+    assert parse_traceback(f'File "a.py", line {digits}, in f') is None
+    tb = parse_traceback(
+        f'File "a.py", line 1, in f\n  [Previous line repeated {digits} more times]'
+    )
+    assert tb.frames[0].repeated == 0
 
 
 def test_digest_shape():

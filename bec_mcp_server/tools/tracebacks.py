@@ -40,21 +40,24 @@ MESSAGE_CHARS = 1500
 
 _ANSI_RE = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")
 _HEADER_RE = re.compile(r"(?:Exception Group )?Traceback \(most recent call last\):")
-#: a frame line: plain, with loguru's ``>`` marker, or inside an exception group's ``|`` gutter
+#: a frame line: plain, with loguru's ``>`` marker, or inside an exception group's ``|`` gutter.
+#: This pattern, ``_CARET_RE`` and ``_GROUP_SEPARATOR_RE`` run on every line, however long, so
+#: none may leave two ways to split a run of characters (quadratic time)
 _FRAME_RE = re.compile(
-    r'^(?P<lead>[\s>]*)File "(?P<file>[^"]+)", line (?P<line>\d+)(?:, in (?P<function>.+?))?\s*$'
+    r'^(?P<lead>[\s>]*)File "(?P<file>[^"]+)", line (?P<line>\d{1,9})'
+    r"(?:, in(?: (?P<function>.*\S))?)?\s*$"
 )
 _CHAIN_MARKERS = {
     "During handling of the above exception, another exception occurred:": "context",
     "The above exception was the direct cause of the following exception:": "cause",
 }
 #: Python 3.11+ position markers under a source line, e.g. ``~~~~^^^^``
-_CARET_RE = re.compile(r"^\s*[~^]+[~^\s]*$")
+_CARET_RE = re.compile(r"^\s*[~^][~^\s]*$")
 #: loguru's variable notes under a source line, drawn with box characters
 _LOGURU_NOTE_RE = re.compile(r"^\s*[│└├┬┼─]")
-_REPEAT_RE = re.compile(r"^\s*\[Previous line repeated (\d+) more times?\]")
+_REPEAT_RE = re.compile(r"^\s*\[Previous line repeated (\d{1,9}) more times?\]")
 #: an exception group's separators, e.g. ``+-+---------------- 1 ----------------``
-_GROUP_SEPARATOR_RE = re.compile(r"^\s*\+[-+]*(?:\s*\d+\s*-+|-+)\s*$")
+_GROUP_SEPARATOR_RE = re.compile(r"^\s*\+[-+]*(?:(?<=-)|\s*\d+\s*-+)\s*$")
 _GUTTER_RE = re.compile(r"^\s*[|+] ?")
 #: the first line of an exception: ``KeyError: 'samx'``, ``bec_lib.x.DeviceError``, ...
 _EXCEPTION_RE = re.compile(
