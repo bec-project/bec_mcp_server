@@ -295,6 +295,17 @@ def test_symbols_have_qualified_names_and_spans():
     assert parse_symbols("def broken(:\n") == []
 
 
+def test_deeply_nested_code_never_costs_the_answer(tree, src):
+    branches = "".join(f"    elif kind == {n}:\n        return {n}\n" for n in range(5000))
+    (src / "beclike" / "table.py").write_text(
+        f"def pick(kind):\n    if kind is None:\n        return None\n{branches}", encoding="utf-8"
+    )
+
+    answer = code.read_answer(tree, "src/beclike/table.py", line=9001)
+
+    assert ">9001|" in answer["data"]["code"].replace(" ", "")
+
+
 # ------------------------------------------------------------------------------------------------
 # bec_code_traceback
 # ------------------------------------------------------------------------------------------------

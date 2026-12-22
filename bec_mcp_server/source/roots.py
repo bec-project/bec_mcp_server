@@ -412,25 +412,25 @@ def _common_tail(a: Sequence[str], b: Sequence[str]) -> int:
 
 
 def parse_symbols(text: str) -> list[Symbol]:
-    """Functions and classes with qualified names (``Class.method``); [] on a syntax error."""
+    """Functions and classes with qualified names (``Class.method``); [] if it does not parse."""
     try:
         tree = ast.parse(text)
-    except (SyntaxError, ValueError):
+    except (SyntaxError, ValueError, RecursionError, MemoryError):
         return []
     found: list[Symbol] = []
-
-    def visit(node: ast.AST, prefix: str) -> None:
+    # a stack, not recursion: every ``elif`` of a long chain is one level deeper than the last
+    pending: list[tuple[ast.AST, str]] = [(tree, "")]
+    while pending:
+        node, prefix = pending.pop()
         for child in ast.iter_child_nodes(node):
             if isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
                 name = f"{prefix}{child.name}"
                 start = min([child.lineno] + [item.lineno for item in child.decorator_list])
                 kind = "class" if isinstance(child, ast.ClassDef) else "function"
                 found.append(Symbol(name, kind, start, child.end_lineno or child.lineno))
-                visit(child, f"{name}.")
-            elif not isinstance(child, (ast.expr, ast.Lambda)):
+                pending.append((child, f"{name}."))
+            elif not isinstance(child, ast.expr):
                 # functions defined inside if/try/with blocks still count
-                visit(child, prefix)
-
-    visit(tree, "")
+                pending.append((child, prefix))
     found.sort(key=lambda symbol: (symbol.start, -symbol.end))
     return found
