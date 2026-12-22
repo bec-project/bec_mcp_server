@@ -38,9 +38,10 @@ holding its admin password) creates the account once per beamline and gives the 
 host admin in step 3.
 
 The account can read BEC's `info/`, `public/` and `user/` keys and subscribe to any channel. It can
-write only the status keys and the log stream a `BECClient` keeps about itself, and publish only on
-its own status channels. BEC delivers scan requests and queue changes by publishing on channels,
-so that last limit is what stops the account from submitting a scan or aborting the queue.
+write only what every `BECClient` writes: its status, its log records and its confirmation of each
+change of the device config. It can publish only on its own status channels. BEC delivers scan
+requests and queue changes by publishing on channels, so that last limit is what stops the account
+from submitting a scan or aborting the queue.
 [`acl/README.md`](acl/README.md) explains each grant. As the Redis admin:
 
 ```bash
@@ -51,7 +52,7 @@ export REDISCLI_AUTH
 redis-cli -h <redis-host> --user <admin> ACL SETUSER mcp_ro on "#$MCP_RO_SHA256" \
     '%R~info/*' '%R~public/*' '%R~user/*' '%W~user/services/*' '%W~user/log' \
     '&*' +@read +@connection +@pubsub -publish -spublish \
-    +keys +set +expire +xadd +multi +exec '+acl|whoami' \
+    +keys +set +expire +lpush +xadd +multi +exec '+acl|whoami' \
     '(+publish &user/services/*)'
 redis-cli -h <redis-host> --user <admin> ACL DRYRUN mcp_ro GET info/devices/config
 redis-cli -h <redis-host> --user <admin> \
