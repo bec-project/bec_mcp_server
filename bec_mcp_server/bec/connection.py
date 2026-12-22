@@ -39,14 +39,14 @@ logger = logging.getLogger(__name__)
 #: name the client registers under in BEC's service status (``BECMCPClient/<uuid>``)
 SERVICE_NAME = "BECMCPClient"
 
-#: restart the client after this long (BMS-019): some of its internal structures only grow
+#: restart the client after this long: some of its internal structures only grow
 DEFAULT_CLIENT_MAX_AGE_S = 6 * 3600.0
 
 #: bound for every Redis connect and reply on the client's connections. bec_lib's own blocking
 #: reads wait at most 200 ms, so this only fires on an unreachable or wedged Redis.
 DEFAULT_REDIS_TIMEOUT_S = 5.0
 
-#: default log directory when no site service config chooses one (BMS-015)
+#: default log directory when no site service config chooses one
 DEFAULT_LOG_DIR = Path.home() / ".cache" / "bec-mcp-server" / "logs"
 
 
@@ -248,7 +248,7 @@ class BecConnection:
     #: every worker thread while Redis is half dead
     START_LOCK_TIMEOUT_S = 15.0
 
-    #: per-thread join timeout when shutting a client down; its threads are not daemons (BMS-008)
+    #: per-thread join timeout when shutting a client down; its threads are not daemons
     SHUTDOWN_THREAD_TIMEOUT_S = 5.0
 
     def __init__(
@@ -430,7 +430,7 @@ class BecConnection:
 
     def _check_started(self, client: Any) -> str | None:
         # BECClient.start() swallows redis ConnectionError (logs it, shuts itself down and
-        # returns), so a failed connect only shows here (BMS-003). Caching that client would
+        # returns), so a failed connect only shows here. Caching that client would
         # serve empty devices and queues as if the beamline were idle.
         if getattr(client, "device_manager", None) is None or not self._connector_alive(client):
             return (
@@ -516,10 +516,10 @@ class BecConnection:
         return overrides
 
     def _resolve_log_dir(self) -> Path | None:
-        """Keep log files out of the working directory (BMS-015).
+        """Keep log files out of the working directory.
 
         A site service config (--config or BEC_SERVICE_CONFIG) keeps its own log_writer, and
-        BEC_SERVICE_CONFIG itself is never modified (BMS-014).
+        BEC_SERVICE_CONFIG itself is never modified.
         """
         if self.config.log_dir:
             log_dir = Path(self.config.log_dir).expanduser()
@@ -542,7 +542,7 @@ class BecConnection:
             logger.warning("BEC client shutdown raised", exc_info=True)
 
     def shutdown(self) -> None:
-        """Shut the client and its non-daemon threads down (BMS-008). Idempotent and bounded."""
+        """Shut the client and its non-daemon threads down. Idempotent and bounded."""
         with self._state_lock:
             self._closed = True
         # if a wedged start never releases the lock, give up: the closed flag stops that start

@@ -72,7 +72,7 @@ def test_client_connector_never_enables_redis_retries(make_connection):
 
 
 def test_swallowed_start_failure_raises_a_clear_error_and_leaves_no_client(make_connection):
-    # BECClient.start() catches redis ConnectionError itself and returns (BMS-003)
+    # BECClient.start() catches redis ConnectionError itself and returns
     connection = make_connection(
         BecConnectionConfig(host="bec-host", port=6391), swallow_failure=True
     )
