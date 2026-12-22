@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import json
+import re
 import threading
+from pathlib import Path
 
 import anyio
 import pytest
@@ -80,10 +82,36 @@ def test_every_bec_tool_gives_the_same_answer_when_bec_is_unreachable(make_conne
         }, tool.name
 
 
-def test_tool_descriptions_are_one_sentence():
-    for tool in _list_tools(build_app().server):
+@pytest.fixture
+def every_tool(make_connection):
+    """The tools with a BEC connection, the superset of those without."""
+    return _list_tools(build_app(connection=make_connection()).server)
+
+
+def test_tool_descriptions_are_one_sentence(every_tool):
+    for tool in every_tool:
         assert tool.description.count(". ") == 0, tool.name
         assert "Safe to run" not in tool.description, tool.name
+
+
+def test_the_readme_describes_every_tool(every_tool):
+    readme = (Path(__file__).parents[1] / "README.md").read_text(encoding="utf-8")
+    section = readme.split("\n## Tools\n", 1)[1].split("\n## ", 1)[0]
+
+    described = re.findall(r"^\| `(\w+)` \| \S", section, flags=re.M)
+
+    assert sorted(described) == sorted(tool.name for tool in every_tool)
+
+
+def test_every_tool_argument_is_described(every_tool):
+    undescribed = [
+        f"{tool.name}({name})"
+        for tool in every_tool
+        for name, schema in tool.input_schema.get("properties", {}).items()
+        if not schema.get("description")
+    ]
+
+    assert undescribed == []
 
 
 def test_mcp_status_reports_the_server_without_bec(call_tool):
