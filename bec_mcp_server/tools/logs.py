@@ -597,7 +597,7 @@ def logs_digest(  # pylint: disable=too-many-arguments,too-many-locals
             service=service.strip().split("/")[0].lower() or None if service else None,
             threshold=LOG_LEVELS[_lowercase(level)] if level else 0,
             text=text.strip().lower() if text and text.strip() else None,
-            since=now - minutes * 60 if minutes is not None else None,
+            since=max(0.0, now - minutes * 60) if minutes is not None else None,
         )
     )
     for order, message in enumerate(messages):

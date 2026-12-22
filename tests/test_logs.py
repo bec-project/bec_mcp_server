@@ -278,6 +278,13 @@ def test_window_reports_when_a_full_stream_does_not_reach_back():
     assert "only reaches back 30 s" in out["summary"]
 
 
+@pytest.mark.parametrize("minutes", [1e12, float("inf")])
+def test_a_window_longer_than_time_itself_covers_everything(minutes):
+    out = digest([log("a")], minutes=minutes)
+    assert out["data"]["matched"] == 1
+    assert out["data"]["window"]["complete"] is True
+
+
 def test_invalid_minutes_is_a_clear_error():
     with pytest.raises(ValueError, match="minutes must be a positive number"):
         digest([log("a")], minutes=0)
