@@ -27,7 +27,6 @@ from mcp.client import Client
 from mcp.server.mcpserver import MCPServer
 
 from bec_mcp_server.app import build_app
-from bec_mcp_server.bec.connection import BecUnavailableError
 from bec_mcp_server.settings import Settings
 from bec_mcp_server.tools import Finding, tool_result
 from bec_mcp_server.tools import diagnose as tools
@@ -186,8 +185,6 @@ class StubConnection:
 
     @contextlib.contextmanager
     def use(self):
-        if isinstance(self.client, BaseException):
-            raise self.client
         yield self.client
 
 
@@ -535,18 +532,6 @@ def test_redis_failure_inside_a_read_ends_the_call(bec):
 
     with pytest.raises(redis.exceptions.ConnectionError):
         diagnose(bec)
-
-
-@pytest.mark.parametrize("func", [tools.diagnose, tools.device_diagnose])
-def test_unreachable_bec_is_the_answer(func):
-    args = ("samx",) if func is tools.device_diagnose else ()
-
-    result = func(StubConnection(BecUnavailableError("Redis at localhost:6379 refused")), *args)
-
-    assert result["ok"] is False
-    assert result["findings"] == [
-        "Error: BEC is unreachable: Redis at localhost:6379 refused. Next: mcp_status()."
-    ]
 
 
 # ---------------------------------------------------------------------------

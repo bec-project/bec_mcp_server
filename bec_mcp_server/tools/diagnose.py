@@ -356,14 +356,6 @@ def _window_minutes(window_minutes: int) -> int:
     return max(1, min(int(window_minutes), MAX_WINDOW_MINUTES))
 
 
-def _unreachable(exc: BecUnavailableError) -> dict[str, Any]:
-    # "BEC is down" is the diagnosis, not a tool failure
-    finding = Finding("error", "bec.unreachable", f"BEC is unreachable: {exc}", "BEC", "mcp_status")
-    return rules.report(
-        rules.finding_entries([finding]), subject="BEC", data={}, max_findings=MAX_FINDINGS
-    )
-
-
 def _read_log_stream(client: Any) -> tuple[list[Any], str | None]:
     """The log stream once for both the log rules and bec_logs' alarms, or why it failed."""
     try:
@@ -379,33 +371,26 @@ def diagnose(
 ) -> dict[str, Any]:
     """Ordered findings across services, devices, queue, beamline states, scans and logs."""
     minutes = _window_minutes(window_minutes)
-    try:
-        services = status.status(connection)
-        with connection.use() as client:
-            messages, log_error = _read_log_stream(client)
-            snapshot = collect(client, window_s=minutes * 60.0, log_messages=messages)
-            if log_error is not None:
-                snapshot.unavailable["the log stream"] = log_error
-            entries = rules.tool_entries("services", services)
-            entries += rules.finding_entries(rules.device_overview_findings(snapshot))
+    services = status.status(connection)
+    with connection.use() as client:
+        messages, log_error = _read_log_stream(client)
+        snapshot = collect(client, window_s=minutes * 60.0, log_messages=messages)
+        if log_error is not None:
+            snapshot.unavailable["the log stream"] = log_error
+        entries = rules.tool_entries("services", services)
+        entries += rules.finding_entries(rules.device_overview_findings(snapshot))
+        entries += _section("queue", lambda: queue_states.queue_digest(client, QUEUE_HISTORY_DEPTH))
+        entries += _section("states", lambda: queue_states.beamline_states_digest(client))
+        entries += _section("scans", lambda: scans.scan_history_digest(client, SCAN_HISTORY_DEPTH))
+        entries += rules.finding_entries(rules.log_findings(snapshot))
+        if log_error is None:
             entries += _section(
-                "queue", lambda: queue_states.queue_digest(client, QUEUE_HISTORY_DEPTH)
+                "logs",
+                lambda: logs.logs_digest(
+                    messages, logs.read_client_alarms(client), minutes=minutes, limit=1
+                ),
             )
-            entries += _section("states", lambda: queue_states.beamline_states_digest(client))
-            entries += _section(
-                "scans", lambda: scans.scan_history_digest(client, SCAN_HISTORY_DEPTH)
-            )
-            entries += rules.finding_entries(rules.log_findings(snapshot))
-            if log_error is None:
-                entries += _section(
-                    "logs",
-                    lambda: logs.logs_digest(
-                        messages, logs.read_client_alarms(client), minutes=minutes, limit=1
-                    ),
-                )
-            entries += rules.finding_entries(rules.unavailable_findings(snapshot))
-    except BecUnavailableError as exc:
-        return _unreachable(exc)
+        entries += rules.finding_entries(rules.unavailable_findings(snapshot))
     return rules.report(
         entries, subject="the beamline", data=rules.overview(snapshot), max_findings=MAX_FINDINGS
     )
@@ -420,11 +405,8 @@ def device_diagnose(
     """
     device = (device or "").strip()
     window_s = _window_minutes(window_minutes) * 60.0
-    try:
-        with connection.use() as client:
-            snapshot = collect(client, device=device or None, window_s=window_s)
-    except BecUnavailableError as exc:
-        return _unreachable(exc)
+    with connection.use() as client:
+        snapshot = collect(client, device=device or None, window_s=window_s)
     if not device:
         return rules.diagnose_devices(snapshot, max_findings=MAX_FINDINGS)
     name = next(iter(snapshot.devices), device)
