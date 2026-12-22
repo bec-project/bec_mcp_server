@@ -247,6 +247,22 @@ def test_not_found_without_device_list_still_answers():
     assert finding.message == "samx is not a configured device."
 
 
+def test_a_device_is_missing_because_no_config_is_loaded():
+    resets = [ConfigReset(NOW - 119.9, ("broken",))]
+    snap = snapshot(
+        device_names=[], devices={}, config_resets=resets, logs=[failed_load_log(age=120)]
+    )
+
+    (finding,) = diag.device_findings(snap, "samx")
+
+    assert (finding.severity, finding.code) == ("error", "devices.none_loaded")
+    assert "No devices are loaded. The device config was reset 2 min ago because loading it" in (
+        finding.message
+    )
+    # bec_devices has no names to offer now
+    assert finding.next_tool == diag.TOOL_LOGS
+
+
 def test_device_dropped_by_a_config_reset_is_an_error_not_a_miss():
     snap = snapshot(device_names=[], devices={}, config_resets=[ConfigReset(NOW - 120, ("samx",))])
 
@@ -257,7 +273,8 @@ def test_device_dropped_by_a_config_reset_is_an_error_not_a_miss():
 
 
 def test_old_config_reset_is_outside_the_window():
-    snap = snapshot(device_names=[], devices={}, config_resets=[ConfigReset(NOW - 7200, ("samx",))])
+    old_reset = ConfigReset(NOW - 7200, ("samx",))
+    snap = snapshot(device_names=["samy"], devices={}, config_resets=[old_reset])
 
     assert device_codes(snap) == ["device.not_found"]
 

@@ -294,6 +294,8 @@ def device_findings(snapshot: Snapshot, name: str) -> list[Finding]:
                     {"level": "error"},
                 )
             ]
+        if snapshot.device_names is not None and not snapshot.device_names:
+            return [_none_loaded(snapshot)]
         return [_not_found(name, snapshot.device_names)]
 
     findings: list[Finding] = []
@@ -358,6 +360,19 @@ def _not_found(name: str, device_names: Sequence[str] | None) -> Finding:
     hint = f" Similar names: {', '.join(similar)}." if similar else ""
     return Finding(
         "error", "device.not_found", f"{name} is not a configured device.{hint}", name, TOOL_DEVICES
+    )
+
+
+def _none_loaded(snapshot: Snapshot) -> Finding:
+    resets = _recent_resets(snapshot)
+    reason = f" {_reset_text(resets[-1], snapshot)}" if resets else ""
+    return Finding(
+        "error",
+        "devices.none_loaded",
+        f"No devices are loaded.{reason}",
+        "devices",
+        TOOL_LOGS,
+        {"level": "error"},
     )
 
 
@@ -541,17 +556,7 @@ def device_overview_findings(snapshot: Snapshot) -> list[Finding]:
     findings: list[Finding] = []
     resets = _recent_resets(snapshot)
     if snapshot.device_names is not None and not snapshot.device_names:
-        findings.append(
-            Finding(
-                "error",
-                "devices.none_loaded",
-                "No devices are loaded."
-                + (f" {_reset_text(resets[-1], snapshot)}" if resets else ""),
-                "devices",
-                TOOL_LOGS,
-                {"level": "error"},
-            )
-        )
+        findings.append(_none_loaded(snapshot))
     elif resets:
         findings.append(
             Finding(
