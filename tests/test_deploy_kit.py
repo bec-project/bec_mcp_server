@@ -76,10 +76,8 @@ def test_guides_and_unit_use_only_flags_the_server_accepts():
 
 
 def test_environment_variables_in_the_kit_are_read_by_the_server():
-    names = set()
-    for line in ENV_FILE.read_text(encoding="utf-8").splitlines():
-        if line and not line.startswith("#"):
-            names.add(line.split("=", 1)[0])
+    # a setting the file offers in a comment counts too
+    names = set(re.findall(r"^#?(\w+)=", ENV_FILE.read_text(encoding="utf-8"), flags=re.M))
     names.update(re.findall(r"^Environment=(BEC_[A-Z_]+)=", UNIT.read_text(), flags=re.M))
     source = _package_source()
     unread = sorted(name for name in names if f'"{name}"' not in source)
