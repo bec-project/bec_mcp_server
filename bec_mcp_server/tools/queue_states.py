@@ -49,6 +49,9 @@ INTERLOCK_LOCK_ID = "ScanInterlockActor"
 #: queue-item statuses that mean the head of a queue is being worked on
 _ACTIVE_ITEM_STATUSES = {"RUNNING", "PAUSED", "DEFERRED_PAUSE"}
 
+#: how to say that a request was stopped on purpose, by the reason BEC records
+_STOPPED_ON_PURPOSE = {"user": "was stopped by a user", "restart": "was stopped to restart it"}
+
 _STATUS_ORDER = ("invalid", "warning", "unknown", "valid")
 
 
@@ -318,13 +321,22 @@ def _history_findings(past: list[dict[str, Any]]) -> list[Finding]:
         return []
     last = past[0]
     scans = ", ".join(f"#{number}" for number in last["scan_numbers"]) or "no scan number"
+    label = f"The last finished request ({', '.join(last['requests'])}, {scans})"
+    if last["reason"] in _STOPPED_ON_PURPOSE:
+        return [
+            Finding(
+                "info",
+                "last_request_stopped",
+                f"{label} {_STOPPED_ON_PURPOSE[last['reason']]}",
+                subject=last["queue_id"],
+            )
+        ]
     reason = f" (reason: {last['reason']})" if last["reason"] else ""
     return [
         Finding(
             "warning",
             "last_request_not_completed",
-            f"The last finished request ({', '.join(last['requests'])}, {scans}) ended "
-            f"{last['status']}{reason}",
+            f"{label} ended {last['status']}{reason}",
             subject=last["queue_id"],
             next_tool="bec_logs",
         )

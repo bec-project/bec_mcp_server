@@ -305,6 +305,24 @@ def test_queue_flags_aborted_last_request(connector, make_client):
     ]
 
 
+@pytest.mark.parametrize(
+    "reason, sentence",
+    [
+        ("user", "The last finished request (line_scan, #12) was stopped by a user."),
+        ("restart", "The last finished request (line_scan, #12) was stopped to restart it."),
+    ],
+)
+def test_a_request_stopped_on_purpose_is_no_problem(connector, make_client, reason, sentence):
+    _publish_queue(connector, [])
+    _push_history(connector, _queue_entry(status="STOPPED", reason=reason), status="STOPPED")
+
+    result = queue_digest(make_client())
+
+    assert result["ok"] is True
+    assert result["findings"] == [f"Info: {sentence}"]
+    assert result["summary"].endswith("last finished: line_scan #12 STOPPED.")
+
+
 def test_queue_locked_by_interlock(connector, make_client):
     lock = messages.ScanQueueLock(
         identifier=queue_states.INTERLOCK_LOCK_ID,
@@ -546,7 +564,7 @@ def _busy_beamline(connector):
     _publish_queue(connector, [_queue_entry()])
     _publish_scan_status(connector)
     _publish_progress(connector, value=5)
-    _push_history(connector, _queue_entry(status="STOPPED", reason="user"), status="STOPPED")
+    _push_history(connector, _queue_entry(status="STOPPED", reason="alarm"), status="STOPPED")
 
 
 def test_tools_are_registered_read_only(connector, make_client):
