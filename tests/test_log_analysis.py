@@ -635,6 +635,9 @@ def test_when_bec_goes_away_the_cached_records_are_still_served(call_tool):
     status = _payload(call_tool(app.server, "mcp_status"))
     assert status["findings"][0].startswith("Error: BEC was unreachable 0 s ago: ")
     assert status["findings"][0].endswith('Next: bec_logs(level="error").')
+    # the device's diagnosis needs BEC and would only lead back to mcp_status
+    errors = _payload(call_tool(app.server, "bec_logs", {"level": "error"}))
+    assert errors["data"]["findings"][0]["next"] == {"tool": "bec_log_range", "args": {"around": 3}}
     connection.shutdown()
 
 
