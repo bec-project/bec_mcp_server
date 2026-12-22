@@ -473,6 +473,20 @@ def test_alarm_findings_map_severities_and_skip_next_without_a_device():
     }
 
 
+@pytest.mark.parametrize(
+    "filters", [{"text": "samx"}, {"level": "error"}, {"service": "DeviceServer"}]
+)
+def test_an_alarm_in_filtered_records_does_not_point_at_the_device_again(filters):
+    line = raised_line(Alarms.MAJOR, "Motor not connected", device="samx")
+    stream = [log(line, level="ERROR", service="DeviceServer")]
+
+    (finding,) = digest(stream, **filters)["data"]["findings"]
+    (unfiltered,) = digest(stream, minutes=10)["data"]["findings"]
+
+    assert finding["next"] is None
+    assert unfiltered["next"] == {"tool": "bec_device_diagnose", "args": {"device": "samx"}}
+
+
 def test_client_echoes_merge_into_the_raised_alarm_without_inflating_the_count():
     raised = raised_line(Alarms.MINOR, "Detector temperature 41 C above limit")
     echo = str(alarm("Detector temperature 41 C above limit", severity=Alarms.MINOR))

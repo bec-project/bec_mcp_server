@@ -353,21 +353,26 @@ class _AlarmGroup:
         out["message"] = condense(self.message, detail)
         return out
 
-    def finding(self, now: float) -> Finding:
-        """The alarm as a finding; one about a device points at that device's diagnosis."""
+    def finding(self, now: float, *, filtered: bool) -> Finding:
+        """The alarm as a finding, with the call that tells more about it.
+
+        A look at all records goes on with the diagnosis of the alarm's device. A filtered one
+        often comes from there, so it does not point back.
+        """
         where = f" on {self.device}" if self.device else ""
         times = f"raised {self.count} times" if self.count > 1 else "raised once"
         when = f", last {_age(now - self.last)} ago" if self.last is not None else ""
         if self.retained_by_client and self.last is None:
             when = ", still unhandled (time unknown)"
         quote = _clip(condense(self.message, "short"), FINDING_QUOTE_CHARS)
+        diagnose = bool(self.device) and not filtered
         return Finding(
             severity=_FINDING_SEVERITY.get(self.severity, "warning"),
             code=f"alarm.{self.severity.lower()}",
             message=f"{self.severity} alarm{where}, {times}{when}: {quote}",
             subject=self.device or "alarms",
-            next_tool="bec_device_diagnose" if self.device else None,
-            next_args={"device": self.device} if self.device else None,
+            next_tool="bec_device_diagnose" if diagnose else None,
+            next_args={"device": self.device} if diagnose else None,
         )
 
 
@@ -467,6 +472,11 @@ class _Filters:
     threshold: int
     text: str | None
     since: float | None
+
+    @property
+    def active(self) -> bool:
+        """Whether anything but the time window limits the records."""
+        return self.service is not None or self.threshold > 0 or self.text is not None
 
     def in_window(self, record: LogRecord) -> bool:
         """Whether the record falls inside the requested time window."""
@@ -653,7 +663,9 @@ def logs_digest(  # pylint: disable=too-many-arguments,too-many-locals
     return tool_result(
         True,
         " ".join(summary) if scan.scanned else "The BEC log stream is empty.",
-        findings=[group.finding(now) for group in reversed(alarm_groups)],
+        findings=[
+            group.finding(now, filtered=scan.filters.active) for group in reversed(alarm_groups)
+        ],
         data=data,
         truncated=entries_cut > 0 or alarm_cut > 0,
     )
