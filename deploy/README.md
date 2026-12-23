@@ -195,8 +195,10 @@ set in step 5.
   directly on the host has whatever its user has, including a Redis that accepts the passwordless
   default user; closing that is the Redis ACL's job (disable the default user) or a firewall's.
   bob's sandbox lets OpenCode reach only the endpoints listed in `bob.toml`.
-- **Files:** the server returns no file contents, only paths as pointers for a human. bob's
-  sandbox denies reads outside the folders its settings list.
+- **Files:** the server returns no file contents, only paths as pointers for a human. In
+  [code mode](../README.md#code-mode), which [`host/bec-mcp.env`](host/bec-mcp.env) can turn on, it
+  also returns Python source below the directories you name. bob's sandbox denies reads outside the
+  folders its settings list.
 
 ## Rotating the token
 

@@ -15,6 +15,7 @@ from pydantic import BaseModel
 from bec_mcp_server import app as app_module
 from bec_mcp_server.app import BEC_PRIMER, build_app
 from bec_mcp_server.settings import Settings
+from bec_mcp_server.source.roots import SourceRoot
 from bec_mcp_server.tools import READ_ONLY_TOOL
 
 ANSWER_KEYS = {"ok", "summary", "findings", "data", "truncated"}
@@ -83,9 +84,10 @@ def test_every_bec_tool_gives_the_same_answer_when_bec_is_unreachable(make_conne
 
 
 @pytest.fixture
-def every_tool(make_connection):
-    """The tools with a BEC connection, the superset of those without."""
-    return _list_tools(build_app(connection=make_connection()).server)
+def every_tool(make_connection, tmp_path):
+    """The tools of code mode with a BEC connection, the superset of all modes."""
+    settings = Settings(mode="code", code_roots=(SourceRoot("src", tmp_path),))
+    return _list_tools(build_app(settings, connection=make_connection()).server)
 
 
 def test_tool_descriptions_are_one_sentence(every_tool):
