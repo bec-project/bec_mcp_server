@@ -60,7 +60,7 @@ def test_every_tool_answers_a_call_without_arguments(call_tool, stdout_guard):
 
 def test_every_bec_tool_gives_the_same_answer_when_bec_is_unreachable(make_connection, call_tool):
     app = build_app(connection=make_connection(swallow_failure=True))
-    without_bec = {"mcp_status"}
+    without_bec = {"mcp_status", "bec_docs_search", "bec_docs_page"}
     for tool in _list_tools(app.server):
         if tool.name in without_bec:
             continue
