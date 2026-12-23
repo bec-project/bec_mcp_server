@@ -127,12 +127,16 @@ def _bec_state(context: ToolContext) -> dict[str, Any]:
 def _bec_findings(bec: dict[str, Any]) -> list[Finding]:
     if bec["state"] not in _UNREACHABLE:
         return []
+    # what the server cached before is still served, and often shows why BEC went away
+    cached = bec["log_cache"].get("records")
     return [
         Finding(
             "error",
             "bec_unreachable",
             f"BEC was unreachable {_duration(bec['last_error_age_s'])} ago: {bec['last_error']}",
             subject="redis",
+            next_tool="bec_logs" if cached else None,
+            next_args={"level": "error"} if cached else None,
         )
     ]
 

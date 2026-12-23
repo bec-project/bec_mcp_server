@@ -526,6 +526,25 @@ def test_a_rejected_scan_request_is_reported(bec):
     assert 'Next: bec_device_diagnose(device="samy")' in result["findings"][0]
 
 
+def test_a_scan_stopped_on_request_is_no_log_error(bec):
+    # the scan server logs every scan that does not finish as an error
+    trace = 'Traceback (most recent call last):\n  File "scan_worker.py", line 54, in run\n'
+    stopped = f"{trace}    worker.process_instructions(queue)\n"
+    bec.log(f"{stopped}bec_server.scan_server.errors.UserScanInterruption", service="ScanServer")
+
+    assert diagnose(bec)["ok"] is True
+
+    bec.log(
+        f"{stopped}bec_server.scan_server.errors.ScanAbortion: Motor samx is moving too fast.",
+        service="ScanServer",
+    )
+
+    result = diagnose(bec)
+    assert codes(result) == ["logs.errors"]
+    assert "1 error log record in the last 60 min from ScanServer" in result["findings"][0]
+    assert "ScanAbortion: Motor samx is moving too fast." in result["findings"][0]
+
+
 def test_window_minutes_widens_the_log_window(bec):
     bec.log("old failure about samx", service="ScanServer", age=7200)
 

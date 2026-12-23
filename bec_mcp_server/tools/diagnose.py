@@ -35,6 +35,7 @@ from bec_mcp_server.tools import READ_ONLY_TOOL, BecCall, Finding, logs, queue_s
 from bec_mcp_server.tools import diagnose_rules as rules
 from bec_mcp_server.tools import diagnose_state as state
 from bec_mcp_server.tools.devices import resolve_device
+from bec_mcp_server.tools.log_analysis import is_failure
 
 logger = logging.getLogger(__name__)
 
@@ -247,7 +248,7 @@ def logs_and_alarms_from(
     """Split the log stream into plain records and the alarms ``raise_alarm`` logged.
 
     Clients echo the alarms they receive; the raiser's own line already counts them, so echoes
-    are dropped.
+    are dropped. So are errors that only say that a scan was stopped on request.
     """
     records: list[state.LogRecord] = []
     alarms: list[state.AlarmRecord] = []
@@ -257,6 +258,8 @@ def logs_and_alarms_from(
             continue
         alarm = logs.parse_alarm_line(record.message)
         if alarm is None:
+            if record.level_no >= rules.ERROR_LEVEL and not is_failure(record):
+                continue
             records.append(
                 state.LogRecord(
                     record.level, record.level_no, record.message, record.service, record.timestamp
@@ -387,15 +390,20 @@ def _window_minutes(window_minutes: int) -> int:
     return max(1, min(int(window_minutes), MAX_WINDOW_MINUTES))
 
 
-def _read_log_stream(client: Any) -> tuple[list[Any], str | None]:
-    """The log stream once for both the log rules and bec_logs' alarms, or why it failed."""
+def _read_log_stream(connection: Any, client: Any) -> tuple[logs.LogSource, str | None]:
+    """The log records once for both the log rules and bec_logs' alarms, or why it failed.
+
+    They come from the log cache while it follows the stream, else from the stream itself.
+    """
     try:
-        return logs.read_log_stream(client), None
+        return logs.cached_or_streamed(connection, client), None
     except _REDIS_FAILURES:
         raise
     except Exception as exc:  # pylint: disable=broad-except
         logger.warning("cannot read the log stream", exc_info=True)
-        return [], f"{type(exc).__name__}: {exc}"
+        return logs.LogSource([], logs.LOG_STREAM_CAPACITY, cached=False), (
+            f"{type(exc).__name__}: {exc}"
+        )
 
 
 def diagnose(
@@ -405,8 +413,8 @@ def diagnose(
     minutes = _window_minutes(window_minutes)
     services = status.status(connection)
     with connection.use() as client:
-        messages, log_error = _read_log_stream(client)
-        snapshot = collect(client, window_s=minutes * 60.0, log_messages=messages)
+        source, log_error = _read_log_stream(connection, client)
+        snapshot = collect(client, window_s=minutes * 60.0, log_messages=source.records)
         if log_error is not None:
             snapshot.unavailable["the log stream"] = log_error
         entries = rules.tool_entries("services", services)
@@ -420,7 +428,11 @@ def diagnose(
             entries += _section(
                 "logs",
                 lambda: logs.logs_digest(
-                    messages, logs.read_client_alarms(client), minutes=minutes, limit=1
+                    source.records,
+                    logs.read_client_alarms(client),
+                    minutes=minutes,
+                    limit=1,
+                    stream_capacity=source.capacity,
                 ),
             )
         entries += rules.finding_entries(rules.unavailable_findings(snapshot))
@@ -439,7 +451,9 @@ def device_diagnose(
     device = (device or "").strip()
     window_s = _window_minutes(window_minutes) * 60.0
     with connection.use() as client:
-        snapshot = collect(client, device=device or None, window_s=window_s)
+        cache = getattr(connection, "log_cache", None)
+        cached = cache.view().records if cache is not None and cache.following else None
+        snapshot = collect(client, device=device or None, window_s=window_s, log_messages=cached)
     if not device:
         return rules.diagnose_devices(snapshot, max_findings=MAX_FINDINGS)
     name = next(iter(snapshot.devices), device.removeprefix("dev."))

@@ -6,6 +6,7 @@ import re
 from pathlib import Path
 
 import pytest
+from log_fakes import SCAN_ABORTION_TRACEBACK
 
 from bec_mcp_server.tools import Finding, tool_result
 from bec_mcp_server.tools import diagnose_rules as diag
@@ -23,6 +24,17 @@ from bec_mcp_server.tools.diagnose_state import (
 
 NOW = 1_800_000_000.0
 CORE = ("DeviceServer", "ScanServer", "ScanBundler", "FileWriterManager")
+
+#: an exception that takes several lines, the last of which is of no use to the reader
+VALIDATION_ERROR = (
+    "Traceback (most recent call last):\n"
+    '  File "bec_lib/messages.py", line 12, in publish\n'
+    "    message = ScanHistoryMessage(**content)\n"
+    "pydantic_core._pydantic_core.ValidationError: 1 validation error for ScanHistoryMessage\n"
+    "start_time\n"
+    "  Input should be a valid number [type=float_type, input_value=None, input_type=NoneType]\n"
+    "    For further information visit https://errors.pydantic.dev/2.12/v/float_type\n"
+)
 
 
 def healthy_services(**overrides: str | None) -> list[ServiceState]:
@@ -298,6 +310,18 @@ def test_init_failure_from_log_quotes_the_exception_and_replaces_disabled():
     assert findings[0].severity == "error"
     assert '"ConnectionError: IOC X10SA-ES1 did not answer"' in findings[0].message
     assert findings[0].next_args == {"text": "samx", "level": "warning"}
+
+
+def test_init_failure_quotes_an_exception_of_several_lines_from_its_start():
+    text = f"Failed to initialize device samx: {VALIDATION_ERROR}"
+    logs = [LogRecord("ERROR", 40, text, "DeviceServer", NOW - 60)]
+
+    (finding,) = diag.device_findings(snapshot(motor(enabled=False), logs=logs), "samx")
+
+    assert finding.code == "device.init_failed"
+    assert (
+        '"ValidationError: 1 validation error for ScanHistoryMessage start_time ' in finding.text()
+    )
 
 
 def test_init_failure_from_progress_message():
@@ -748,6 +772,31 @@ def test_log_errors_name_their_services_and_skip_reported_init_failures():
         "2 error log records in the last 60 min from FileWriter, ScanServer; "
         'latest from ScanServer 5 s ago: "no beam".'
     )
+
+
+@pytest.mark.parametrize(
+    ("logged", "quoted"),
+    [
+        # the abort that is logged says nothing itself
+        (
+            SCAN_ABORTION_TRACEBACK,
+            "DeviceInstructionError: An error occurred during 'set' on device 'samx'. "
+            "LimitError: position=50 not within limits (-5, 5)",
+        ),
+        (
+            f"Could not publish the scan history: {VALIDATION_ERROR}",
+            "Could not publish the scan history: ValidationError: 1 validation error for "
+            "ScanHistoryMessage start_time Input should be a valid number",
+        ),
+    ],
+)
+def test_a_logged_traceback_is_quoted_by_the_exception_that_says_what_failed(logged, quoted):
+    snap = snapshot(logs=[LogRecord("ERROR", 40, logged, "ScanServer", NOW - 5)])
+
+    (finding,) = beamline_findings(snap)
+
+    assert finding.code == "logs.errors"
+    assert f'latest from ScanServer 5 s ago: "{quoted}' in finding.message
 
 
 def test_old_logs_are_outside_the_window():
