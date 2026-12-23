@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import json
+import re
 import threading
+from pathlib import Path
 
 import anyio
 import pytest
@@ -56,10 +58,60 @@ def test_every_tool_answers_a_call_without_arguments(call_tool, stdout_guard):
         assert set(payload) == ANSWER_KEYS, tool.name
 
 
-def test_tool_descriptions_are_one_sentence():
-    for tool in _list_tools(build_app().server):
+def test_every_bec_tool_gives_the_same_answer_when_bec_is_unreachable(make_connection, call_tool):
+    app = build_app(connection=make_connection(swallow_failure=True))
+    without_bec = {"mcp_status"}
+    for tool in _list_tools(app.server):
+        if tool.name in without_bec:
+            continue
+        payload = _payload(call_tool(app.server, tool.name))
+        assert payload["ok"] is False, tool.name
+        reason = "Could not connect to BEC's Redis at localhost:6379."
+        assert payload["summary"].startswith(f"BEC is unreachable: {reason}"), tool.name
+        assert payload["findings"][0].startswith(f"Error: {reason}"), tool.name
+        assert payload["data"] == {
+            "redis": {"address": "localhost:6379"},
+            "findings": [
+                {
+                    "severity": "error",
+                    "code": "bec_unreachable",
+                    "subject": "redis",
+                    "next": {"tool": "mcp_status", "args": {}},
+                }
+            ],
+        }, tool.name
+
+
+@pytest.fixture
+def every_tool(make_connection):
+    """The tools with a BEC connection, the superset of those without."""
+    return _list_tools(build_app(connection=make_connection()).server)
+
+
+def test_tool_descriptions_are_one_sentence(every_tool):
+    for tool in every_tool:
         assert tool.description.count(". ") == 0, tool.name
         assert "Safe to run" not in tool.description, tool.name
+
+
+def test_the_readme_describes_every_tool(every_tool):
+    readme = (Path(__file__).parents[1] / "README.md").read_text(encoding="utf-8")
+    section = readme.split("\n## Tools\n", 1)[1].split("\n## ", 1)[0]
+
+    described = re.findall(r"^\| `(\w+)` \| \S", section, flags=re.M)
+
+    assert sorted(described) == sorted(tool.name for tool in every_tool)
+
+
+def test_every_tool_argument_is_described(every_tool):
+    undescribed = [
+        f"{tool.name}({name})"
+        for tool in every_tool
+        for name, schema in tool.input_schema.get("properties", {}).items()
+        if not schema.get("description")
+    ]
+
+    assert undescribed == []
 
 
 def test_mcp_status_reports_the_server_without_bec(call_tool):
