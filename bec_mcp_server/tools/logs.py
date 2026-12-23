@@ -344,7 +344,7 @@ class _AlarmGroup:
         """The alarm as a finding, with the call that tells more about it.
 
         A look at all records goes on with the diagnosis of the alarm's device. A filtered one
-        often comes from there, so it does not point back.
+        often comes from there, so it goes on with the records around the alarm.
         """
         where = f" on {self.device}" if self.device else ""
         times = f"raised {self.count} times" if self.count > 1 else "raised once"
@@ -355,18 +355,16 @@ class _AlarmGroup:
         severity = _FINDING_SEVERITY.get(self.severity, "warning")
         code = f"alarm.{self.severity.lower()}"
         message = f"{self.severity} alarm{where}, {times}{when}: {quote}"
-        if self.device and filtered:
-            return Finding(severity, code, message, self.device)
-        if self.device:
+        subject = self.device or "alarms"
+        if self.device and not filtered:
             return Finding(
-                severity, code, message, self.device, "bec_device_diagnose", {"device": self.device}
+                severity, code, message, subject, "bec_device_diagnose", {"device": self.device}
             )
         if self.last_id is not None:
-            # without a device, the records around the alarm are the next thing to read
             return Finding(
-                severity, code, message, "alarms", "bec_log_range", {"around": self.last_id}
+                severity, code, message, subject, "bec_log_range", {"around": self.last_id}
             )
-        return Finding(severity, code, message, "alarms")
+        return Finding(severity, code, message, subject)
 
 
 #: alarm severity to finding severity

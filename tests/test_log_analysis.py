@@ -502,6 +502,17 @@ def test_bec_logs_entries_and_alarms_carry_cache_ids(call_tool):
     assert out["findings"][0].endswith("Next: bec_log_range(around=2).")
 
 
+def test_the_search_for_a_device_leads_to_the_records_around_its_alarm(call_tool):
+    line = "Alarm (MAJOR) raised for device 'samx': limit switch hit"
+    rows = [("INFO", "ScanServer", "samx moves"), ("ERROR", "DeviceServer", line)]
+    app = build_app(connection=connection_for(stream_client(_stream(rows))))
+
+    out = _payload(call_tool(app.server, "bec_logs", {"text": "samx"}))
+
+    assert out["findings"][0].startswith("Error: MAJOR alarm on samx, ")
+    assert out["findings"][0].endswith("Next: bec_log_range(around=2).")
+
+
 def test_mcp_status_shows_the_cache(call_tool):
     connection = connection_for(stream_client(_stream(LIMIT_FAILURE)))
     app = build_app(connection=connection)
