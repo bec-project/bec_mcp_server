@@ -75,6 +75,8 @@ def test_the_account_may_do_all_that_the_server_does(admin, server, load_test_co
     deadline = time.monotonic() + CONFIRM_WAIT_S
     while not _config_change_confirmed(admin) and time.monotonic() < deadline:
         time.sleep(0.5)
+    read = call_tool(server, "bec_device_read", {"device": "samx"})
+    assert json.loads(read.content[0].text)["ok"] is True
     for tool in asyncio.run(server.list_tools()):
         call_tool(server, tool.name)
 
