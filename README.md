@@ -107,6 +107,9 @@ the outcome of every call, including calls to unknown tools or with invalid argu
 | `bec_device_read` | One device's last published values with their age, limits and units; never polls the hardware |
 | `bec_queue` | What the scan queue is doing: status and locks, the running scan with its progress, what is waiting, and the last finished requests |
 | `bec_beamline_states` | The beamline states with label and age, and whether the scan interlock watches them and has locked the queue |
+| `bec_scans` | The scans this BEC instance offers, each with a one-line description |
+| `bec_scan_help` | How to run one scan: its arguments with types, units, bounds and defaults, and an example call built from its signature with the session's own motors |
+| `bec_scan_history` | The latest finished scans with number, status and duration, and findings for scans that did not close cleanly; file paths are for the user |
 
 Every tool answers with the same top-level keys: `ok`, `summary`, `findings`, `data` and
 `truncated`. When BEC is unreachable, every tool that reads it answers `ok: false` with the reason
