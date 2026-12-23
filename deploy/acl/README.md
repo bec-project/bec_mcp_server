@@ -25,33 +25,22 @@ run on, start BEC before the server; until then the server reports that Redis re
 
 ## Creating it
 
-On the deployment's Redis, as an admin account:
-
-```bash
-redis-cli ACL SETUSER mcp_ro on '>CHANGE-ME' \
-    '%R~info/*' '%R~public/*' '%R~user/*' '%W~user/services/*' '%W~user/log' \
-    '&*' +@read +@connection +@pubsub -publish -spublish \
-    +keys +set +expire +lpush +xadd +multi +exec '+acl|whoami' \
-    '(+publish &user/services/*)'
-```
-
-Persist it in the deployment's `aclfile` so it survives a Redis restart; the commented line
-for the aclfile is in [`mcp_ro.acl.template`](mcp_ro.acl.template). Then start the server once
-and check `redis-cli ACL LOG` for denials. Checks that should fail with `NOPERM`:
-
-```bash
-redis-cli --user mcp_ro --pass CHANGE-ME PUBLISH user/queue/queue_modification_request x
-redis-cli --user mcp_ro --pass CHANGE-ME SET user/queue/anything 1
-```
+Step 1 of [`../README.md`](../README.md#1-create-the-mcp_ro-redis-account) creates the account on
+the deployment's Redis and checks that Redis refuses what it must not do. Persist it in the
+deployment's `aclfile` so it survives a Redis restart; the commented line for the aclfile is in
+[`mcp_ro.acl.template`](mcp_ro.acl.template). Then start the server once and check
+`redis-cli ACL LOG` for denials.
 
 ## Handing it to the server
 
-Write the credentials to an env file only the service user can read. The format is the
-`.bec_acl.env` convention of the auto-deployed BEC services:
+Write the credentials to an env file that only root and the service can read. The format is the
+`.bec_acl.env` convention of the auto-deployed BEC services; step 3 of
+[`../README.md`](../README.md#3-write-the-token-and-the-redis-credentials) writes it for the
+`bec-mcp` service:
 
-```bash
-install -m 600 /dev/null /etc/bec-mcp/mcp_ro.env
-printf 'REDIS_USER=mcp_ro\nREDIS_PASSWORD=CHANGE-ME\n' > /etc/bec-mcp/mcp_ro.env
+```text
+REDIS_USER=mcp_ro
+REDIS_PASSWORD=<the password>
 ```
 
 Point the server at it with `--acl-file /etc/bec-mcp/mcp_ro.env` or
