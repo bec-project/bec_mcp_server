@@ -105,6 +105,8 @@ the outcome of every call, including calls to unknown tools or with invalid argu
 | `bec_devices` | The devices (motors, signals, detectors) with type, class, enabled flag and tags, filtered by name prefix, tag, type or readout priority |
 | `bec_device_info` | One device's class, readout priority, signals with kind, units and access, and the methods a user may call |
 | `bec_device_read` | One device's last published values with their age, limits and units; never polls the hardware |
+| `bec_queue` | What the scan queue is doing: status and locks, the running scan with its progress, what is waiting, and the last finished requests |
+| `bec_beamline_states` | The beamline states with label and age, and whether the scan interlock watches them and has locked the queue |
 
 Every tool answers with the same top-level keys: `ok`, `summary`, `findings`, `data` and
 `truncated`. When BEC is unreachable, every tool that reads it answers `ok: false` with the reason
