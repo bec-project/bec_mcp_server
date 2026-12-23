@@ -78,7 +78,8 @@ def test_the_account_may_do_all_that_the_server_does(admin, server, load_test_co
     read = call_tool(server, "bec_device_read", {"device": "samx"})
     assert json.loads(read.content[0].text)["ok"] is True
     for tool in asyncio.run(server.list_tools()):
-        call_tool(server, tool.name)
+        if not tool.name.startswith("bec_docs"):  # those read an index from the web
+            call_tool(server, tool.name)
 
     assert not [entry for entry in admin.acl_log() if entry["username"] == "mcp_ro"]
     assert _config_change_confirmed(admin)

@@ -3,6 +3,7 @@ import http.server
 import json
 import os
 import shutil
+import socketserver
 import subprocess
 import sys
 import textwrap
@@ -345,7 +346,7 @@ def test_page_accepts_paths_and_urls_from_search_results(tmp_path, path):
     page = docs.page(path)
 
     assert page["path"] == "how-to/gui.md"
-    assert page["truncated"] is False
+    assert page["unread"] == []
     assert page["headings"] == ["Switch profiles", "Delete a profile"]
     assert "## Switch profiles" in page["text"]
 
@@ -361,6 +362,61 @@ def test_page_returns_one_section_by_heading(tmp_path):
         docs.page("how-to/gui.md", heading="nope")
 
 
+INSTALL_PAGE = """
+    # Install BEC
+
+    ## Linux
+
+    Check your Python first.
+
+    ### Download
+
+    Fetch the Linux wheel.
+
+    ### Start
+
+    Run it as a service.
+
+    ## macOS
+
+    ### Download
+
+    Fetch the macOS wheel.
+
+    ## Get help
+
+    Ask the BEC team.
+    """
+
+
+def test_a_section_names_the_one_after_it(tmp_path):
+    repo = _make_docs_repo(tmp_path)
+    _write(repo / "docs" / "install.md", INSTALL_PAGE)
+    docs, _ = _docs(tmp_path, repo)
+
+    section = docs.page("install.md", heading="Linux")
+
+    # the subsections are read one by one, so the agent must see that the section goes on
+    assert "Check your Python first." in section["text"]
+    assert section["next_heading"] == "Download"
+    assert docs.page("install.md", heading="Get help")["next_heading"] is None
+
+
+def test_a_heading_used_twice_on_a_page_returns_both_sections(tmp_path):
+    repo = _make_docs_repo(tmp_path)
+    _write(repo / "docs" / "install.md", INSTALL_PAGE)
+    docs, _ = _docs(tmp_path, repo)
+    hit = docs.search("download the macOS wheel")["results"][0]
+    assert (hit["path"], hit["heading"]) == ("install.md", "Download")
+
+    for heading in (hit["heading"], "downl"):
+        section = docs.page(hit["path"], heading=heading)
+
+        assert "Linux wheel" in section["text"] and "macOS wheel" in section["text"]
+        assert "a service" not in section["text"]
+        assert section["next_heading"] == "Get help"
+
+
 def test_unknown_page_suggests_similar_pages(tmp_path):
     docs, _ = _docs(tmp_path)
 
@@ -368,14 +424,23 @@ def test_unknown_page_suggests_similar_pages(tmp_path):
         docs.page("how-to/dock-area-profile.md")
 
 
-def test_long_page_is_cut(tmp_path, monkeypatch):
-    monkeypatch.setattr(search, "_PAGE_MAX_CHARS", 40)
-    docs, _ = _docs(tmp_path)
+@pytest.mark.parametrize("limit", [10, 60, 100, 150, 1000])
+def test_a_long_page_is_cut_between_sections_and_names_the_rest(tmp_path, monkeypatch, limit):
+    repo = _make_docs_repo(tmp_path)
+    _write(
+        repo / "docs" / "steps.md",
+        "# Steps\n\n" + "\n\n".join(f"## Step {n}\n\nBegin {n} and end {n}." for n in range(5)),
+    )
+    docs, _ = _docs(tmp_path, repo)
+    monkeypatch.setattr(search, "_PAGE_MAX_CHARS", limit)
 
-    page = docs.page("how-to/gui.md")
+    page = docs.page("steps.md")
 
-    assert len(page["text"]) == 40
-    assert page["truncated"] is True
+    shown = [n for n in range(5) if f"Begin {n}" in page["text"]]
+    assert shown and all(f"end {n}." in page["text"] for n in shown)
+    assert page["unread"] == [f"Step {n}" for n in range(5) if n not in shown]
+    assert len(page["text"]) <= limit or shown == [0]
+    assert page["headings"] == [f"Step {n}" for n in range(5)]
 
 
 # ---------------------------------------------------------------------- loading
@@ -452,6 +517,48 @@ def test_bad_gzip_refresh_keeps_serving_the_last_good_index(tmp_path, damage):
     described = docs.describe()
     assert described["state"] == "loaded"
     assert "invalid gzip docs index" in described["error"]
+
+
+@pytest.mark.parametrize(
+    "pages",
+    [
+        [{"title": "No path", "sections": [{"text": "x"}]}],
+        [{"path": "a.md", "sections": [{"text": "x"}]}],
+        [{"path": "a.md", "title": "A", "sections": [{"text": None}]}],
+        ["a.md"],
+        {"a.md": "A"},
+        None,
+    ],
+)
+def test_an_index_with_unexpected_pages_is_refused_like_any_broken_one(tmp_path, pages):
+    docs, index_path = _docs(tmp_path)
+    expected = docs.search("profile picker")
+    payload = json.loads(index_path.read_text(encoding="utf-8")) | {"pages": pages}
+    index_path.write_text(json.dumps(payload), encoding="utf-8")
+    os.utime(index_path, (0, 0))
+
+    assert docs.search("profile picker") == expected
+    assert "malformed docs index" in docs.describe()["error"]
+    with pytest.raises(search.DocsUnavailableError, match="malformed docs index"):
+        DocsIndex(DocsIndexConfig(location=str(index_path))).toc()
+
+
+@pytest.mark.parametrize("as_url", [False, True])
+def test_a_local_index_is_only_read_when_it_changed(tmp_path, as_url):
+    folder = tmp_path / "bec docs"
+    folder.mkdir()
+    _, index_path = _docs(folder)
+    location = index_path.as_uri() if as_url else str(index_path)
+    docs = DocsIndex(DocsIndexConfig(location=location))
+
+    docs.search("profile picker")
+    loaded = docs._snapshot
+    docs.search("profile picker")
+    assert docs._snapshot is loaded
+
+    os.utime(index_path, (0, 0))
+    docs.search("profile picker")
+    assert docs._snapshot is not loaded
 
 
 def test_unknown_schema_version_is_rejected(tmp_path):
@@ -538,6 +645,83 @@ def test_url_is_downloaded_again_after_the_refresh_interval(tmp_path, http_index
     docs._next_fetch = 0.0  # the refresh interval has passed
 
     assert docs.search("zzz_fresh_marker")["results"][0]["path"] == "fresh.md"
+
+
+def _http_answer(body, damage=None):
+    """The bytes of an HTTP response with ``body``, or of one gone wrong."""
+    if damage == "not http":
+        return b"ready\r\n\r\n"
+    if damage == "broken off in a chunk":
+        return (
+            b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n%x\r\n" % len(body) + body[:99]
+        )
+    head = b"HTTP/1.1 200 OK\r\nContent-Length: %d\r\n\r\n" % len(body)
+    return head + (body[:99] if damage == "broken off" else body)
+
+
+@pytest.mark.parametrize("damage", ["broken off", "broken off in a chunk", "not http"])
+def test_a_failed_download_keeps_the_last_good_index(tmp_path, damage):
+    build_docs_index(_make_docs_repo(tmp_path), tmp_path / "index.json")
+    body = (tmp_path / "index.json").read_bytes()
+    answers = [_http_answer(body), _http_answer(body, damage)]
+
+    class Handler(socketserver.StreamRequestHandler):
+        def handle(self):
+            while self.rfile.readline().strip():
+                pass
+            self.wfile.write(answers.pop(0))
+
+    with socketserver.TCPServer(("127.0.0.1", 0), Handler) as server:
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        try:
+            url = f"http://127.0.0.1:{server.server_address[1]}/index.json"
+            docs = DocsIndex(DocsIndexConfig(location=url))
+            expected = docs.search("profile picker")
+            docs._next_fetch = 0.0  # the refresh interval has passed
+
+            assert docs.search("profile picker") == expected
+            assert "Could not load the docs index" in docs.describe()["error"]
+            assert answers == []
+        finally:
+            server.shutdown()
+
+
+def test_a_mistyped_url_is_reported_as_unavailable():
+    docs = DocsIndex(DocsIndexConfig(location="https://docs.example.org/bec docs index.json"))
+
+    with pytest.raises(search.DocsUnavailableError, match="bec docs index.json"):
+        docs.search("line scan")
+
+
+def test_a_refresh_does_not_hold_up_other_searches(tmp_path, http_index, monkeypatch):
+    build_docs_index(_make_docs_repo(tmp_path), tmp_path / "index.json")
+    docs = DocsIndex(DocsIndexConfig(location=f"{http_index}/index.json"))
+    expected = docs.search("profile picker")
+    fetching, finish = threading.Event(), threading.Event()
+    real_fetch = search._fetch
+
+    def slow_fetch(*args):
+        fetching.set()
+        finish.wait(30)
+        return real_fetch(*args)
+
+    monkeypatch.setattr(search, "_fetch", slow_fetch)
+    docs._next_fetch = 0.0  # the refresh interval has passed
+    refreshing = threading.Thread(target=docs.search, args=("profile picker",), daemon=True)
+    refreshing.start()
+    try:
+        assert fetching.wait(30)
+        docs._next_fetch = 0.0  # and passes again while the download hangs
+        answers = []
+        other = threading.Thread(
+            target=lambda: answers.append(docs.search("profile picker")), daemon=True
+        )
+        other.start()
+        other.join(10)
+        assert answers == [expected]
+    finally:
+        finish.set()
+        refreshing.join(30)
 
 
 # ---------------------------------------------------------------------- golden queries

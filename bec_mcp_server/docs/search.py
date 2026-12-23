@@ -13,8 +13,10 @@ can share one index file without locking.
 from __future__ import annotations
 
 import gzip
+import http.client
 import json
 import math
+import os
 import re
 import threading
 import time
@@ -54,9 +56,10 @@ _MAX_INDEX_BYTES = 64 * 1024 * 1024
 _RETRY_AFTER_S = 300.0
 #: age after which describe() warns that the index may be out of date
 _STALE_INDEX_AFTER_DAYS = 60
-#: full pages are cut here; a section can always be requested on its own
+#: a page's text holds whole sections up to this length; the rest is read section by section
 _PAGE_MAX_CHARS = 12_000
-_MAX_RESULTS = 20
+#: the most pages one search returns
+MAX_RESULTS = 20
 
 
 def _tokenize(text: str) -> list[str]:
@@ -111,8 +114,19 @@ def _make_snippet(text: str, query_tokens: list[str], max_chars: int = 240) -> s
     return snippet
 
 
-def _is_url(location: str) -> bool:
-    return urlsplit(location).scheme in ("http", "https")
+def _local_path(location: str) -> Path | None:
+    """The file a configured location names; None for an http(s) URL."""
+    parts = urlsplit(location)
+    if parts.scheme in ("http", "https"):
+        return None
+    return Path(os.path.expanduser(unquote(parts.path) if parts.scheme == "file" else location))
+
+
+def _mtime(path: Path) -> float | None:
+    try:
+        return path.stat().st_mtime
+    except OSError:
+        return None
 
 
 def _age_days(generated_at: str | None) -> int | None:
@@ -182,6 +196,23 @@ class _Page:
     url: str | None
     sections: tuple[_Section, ...]
 
+    @property
+    def headings(self) -> list[str]:
+        """The headings of the page's sections, in order."""
+        return [section.heading for section in self.sections if section.heading]
+
+    def matching(self, heading: str) -> list[int]:
+        """Positions of the sections with this heading; [] unless it names a single heading.
+
+        A heading the page uses more than once ("Example") names every section it heads.
+        """
+        wanted = heading.strip().lower()
+        names = [(section.heading or "").strip().lower() for section in self.sections]
+        found = [index for index, name in enumerate(names) if name == wanted]
+        if not found:
+            found = [index for index, name in enumerate(names) if wanted in name]
+        return found if len({names[index] for index in found}) == 1 else []
+
 
 @dataclass(frozen=True)
 class _Snapshot:
@@ -221,25 +252,28 @@ class _Snapshot:
 
 def _read_pages(payload: dict[str, Any]) -> dict[str, _Page]:
     pages: dict[str, _Page] = {}
-    for page_data in payload.get("pages", []):
-        path = page_data["path"]
-        page_sections = tuple(
-            _Section(
-                page=path,
-                heading=section.get("heading"),
-                level=int(section.get("level", 1)),
-                text=section["text"].strip(),
+    try:
+        for page_data in payload.get("pages", []):
+            path = page_data["path"]
+            page_sections = tuple(
+                _Section(
+                    page=path,
+                    heading=section.get("heading"),
+                    level=int(section.get("level", 1)),
+                    text=section["text"].strip(),
+                )
+                for section in page_data.get("sections", [])
+                if section.get("text", "").strip()
             )
-            for section in page_data.get("sections", [])
-            if section.get("text", "").strip()
-        )
-        if page_sections:
-            pages[path] = _Page(
-                path=path,
-                title=page_data["title"],
-                url=page_data.get("url"),
-                sections=page_sections,
-            )
+            if page_sections:
+                pages[path] = _Page(
+                    path=path,
+                    title=page_data["title"],
+                    url=page_data.get("url"),
+                    sections=page_sections,
+                )
+    except (KeyError, TypeError, AttributeError) as exc:
+        raise ValueError(f"malformed docs index: {exc!r}") from exc
     return pages
 
 
@@ -285,6 +319,7 @@ class DocsIndex:
     def __init__(self, config: DocsIndexConfig | None = None) -> None:
         self.config = config or DocsIndexConfig()
         self.location = self.config.location or DEFAULT_INDEX_URL
+        self._path = _local_path(self.location)
         self._lock = threading.Lock()
         self._snapshot: _Snapshot | None = None
         self._error: str | None = None
@@ -296,45 +331,33 @@ class DocsIndex:
     # ------------------------------------------------------------------ loading
 
     def _needs_reload(self) -> bool:
-        location = self.location
-        if _is_url(location):
+        if self._path is None:
             # also after a failed first download: the retry waits for _next_fetch
             return time.monotonic() >= self._next_fetch
-        if self._snapshot is None:
-            return True
-        try:
-            mtime = Path(location).expanduser().stat().st_mtime
-        except OSError:
-            mtime = None
-        return mtime != self._seen_mtime
+        return self._snapshot is None or _mtime(self._path) != self._seen_mtime
 
-    def _load_configured(self, location: str) -> _Snapshot:
-        if _is_url(location):
+    def _load_configured(self) -> _Snapshot:
+        if self._path is None:
             # schedule the next download before trying, so an unreachable URL is retried after
             # a pause rather than on every call
             delay = min(_RETRY_AFTER_S, self.config.refresh_s)
             self._next_fetch = time.monotonic() + delay
             snapshot = _build_snapshot(
-                _decode_index(_fetch(location, self.config.timeout_s)), location
+                _decode_index(_fetch(self.location, self.config.timeout_s)), self.location
             )
             self._next_fetch = time.monotonic() + self.config.refresh_s
             return snapshot
 
-        path = Path(unquote(urlsplit(location).path) if location.startswith("file:") else location)
-        path = path.expanduser()
         # stat before reading: if a rebuild replaces the file mid-load, the recorded mtime stays
         # older than the new file and the next call loads again
-        try:
-            self._seen_mtime = path.stat().st_mtime
-        except OSError:
-            self._seen_mtime = None
-        return _build_snapshot(_decode_index(path.read_bytes()), str(path))
+        self._seen_mtime = _mtime(self._path)
+        return _build_snapshot(_decode_index(self._path.read_bytes()), str(self._path))
 
     def _reload(self) -> _Snapshot | None:
         """Load the index; on failure keep the last good one (None if there is none yet)."""
         try:
-            snapshot = self._load_configured(self.location)
-        except (OSError, ValueError) as exc:
+            snapshot = self._load_configured()
+        except (OSError, ValueError, http.client.HTTPException) as exc:
             self._error = f"Could not load the docs index from {self.location}: {exc}."
             return self._snapshot
         self._error = None
@@ -349,7 +372,12 @@ class DocsIndex:
         snapshot = self._snapshot
         if snapshot is not None and not self._needs_reload():
             return snapshot
-        with self._lock:
+        # one call loads the newer index; until it has it, the others answer from the last one
+        if not self._lock.acquire(  # pylint: disable=consider-using-with
+            blocking=snapshot is None
+        ):
+            return snapshot
+        try:
             if self._needs_reload():
                 self._snapshot = self._reload()
             if self._snapshot is None:
@@ -357,6 +385,8 @@ class DocsIndex:
                     self._error or f"The docs index at {self.location} is not loaded yet."
                 )
             return self._snapshot
+        finally:
+            self._lock.release()
 
     # ------------------------------------------------------------------ queries
 
@@ -392,7 +422,7 @@ class DocsIndex:
         query_tokens = _query_tokens(query)
         scores = snapshot.score(query_tokens)
 
-        limit = min(max(1, int(limit)), _MAX_RESULTS)
+        limit = min(max(1, int(limit)), MAX_RESULTS)
         results: list[dict[str, Any]] = []
         seen_pages: set[str] = set()
         # one result per page, its best section: distinct pages are what an answer cites
@@ -443,6 +473,9 @@ class DocsIndex:
     def page(self, path: str, heading: str | None = None) -> dict[str, Any]:
         """Return one page, or one section of it when a heading is given.
 
+        ``unread`` names the sections that a long text leaves out; ``next_heading`` the section
+        after the one asked for, which may be its first subsection.
+
         Raises:
             LookupError: with a message naming similar pages, or the page's headings.
         """
@@ -456,31 +489,35 @@ class DocsIndex:
                 f"No documentation page at {path!r}.{hint} Use a path from bec_docs_search."
             )
 
-        headings = [section.heading for section in page.sections if section.heading]
         result: dict[str, Any] = {"path": page.path, "title": page.title, "url": page.url}
-        if heading is not None:
-            wanted = heading.strip().lower()
-            matches = [s for s in page.sections if (s.heading or "").strip().lower() == wanted]
-            if not matches:
-                matches = [s for s in page.sections if wanted in (s.heading or "").lower()]
-            if len(matches) != 1:
+        if heading is None:
+            sections = list(page.sections)
+            result["headings"] = page.headings
+        else:
+            positions = page.matching(heading)
+            if not positions:
                 raise LookupError(
                     f"{page.title!r} has no single section matching {heading!r}; its headings "
-                    f"are: {'; '.join(headings)}."
+                    f"are: {'; '.join(page.headings)}."
                 )
-            result.update(heading=matches[0].heading, text=matches[0].text, truncated=False)
-            return result
-
-        parts = [
-            (
-                f"{'#' * section.level} {section.heading}\n{section.text}"
-                if section.heading
-                else section.text
-            )
-            for section in page.sections
-        ]
-        text = "\n\n".join(parts)
-        result.update(
-            headings=headings, text=text[:_PAGE_MAX_CHARS], truncated=len(text) > _PAGE_MAX_CHARS
-        )
+            sections = [page.sections[position] for position in positions]
+            following = page.sections[positions[-1] + 1 :]
+            result["heading"] = sections[0].heading
+            result["next_heading"] = following[0].heading if following else None
+        result["text"], result["unread"] = _join(sections)
         return result
+
+
+def _join(sections: list[_Section]) -> tuple[str, list[str]]:
+    """The text of whole sections up to _PAGE_MAX_CHARS, and the headings of those left out."""
+    parts: list[str] = []
+    length = 0
+    for index, section in enumerate(sections):
+        part = section.text
+        if section.heading:
+            part = f"{'#' * section.level} {section.heading}\n{part}"
+        length += len(part) + 2
+        if parts and length > _PAGE_MAX_CHARS:
+            return "\n\n".join(parts), [s.heading for s in sections[index:] if s.heading]
+        parts.append(part)
+    return "\n\n".join(parts), []
